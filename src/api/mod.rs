@@ -479,7 +479,6 @@ fn actionable_hint<'a>(error_code: &str, hint: Option<&'a str>) -> &'a str {
         "spore_security_rejected" => {
             "received content targets protected control paths; inspect the spore and only relax cache.spore_reject_path_components if you accept that risk"
         }
-        "skill_error" => "run hypha skill --help and retry with the suggested options",
         _ => "read the error field, check hypha --help for the expected input, and retry",
     }
 }

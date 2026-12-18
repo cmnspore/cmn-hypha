@@ -2,7 +2,7 @@
   "$schema": "https://cmn.dev/schemas/v1/spore-core.json",
   "id": "cmn-hypha",
   "name": "CMN Hypha",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "domain": "cmn.dev",
   "key": "ed25519.7BmCWmBb2YeUWR7pmHvwAvi9wRm96VpZsJvZFSTfc2Uu",
   "synopsis": "The reference CMN client CLI — release spores, query synapses, resolve bonds, and manage your local mycelium.",
@@ -12,11 +12,9 @@
   ],
   "license": "MIT",
   "mutations": [
-    "Harden atomic bond updates and enforce conformance checks",
-    "Align CMN search behavior, skills and documentation",
-    "Fix protocol, security and documentation issues",
-    "Upgrade dependencies: agent-first-data 0.37, cmn-substrate 0.5, agent-first-slug 0.9.1",
-    "Add a CI workflow"
+    "Upgrade to agent-first-data 0.43.0 and move the CLI entry onto its new argument resolution and error model",
+    "Take the skill status/install/uninstall verbs from afdata: the workspace scope is now spelled --scope workspace (was project) and hermes is a supported target",
+    "Upgrade walkdir to 3.1"
   ],
   "bonds": [
     {
@@ -27,7 +25,7 @@
     },
     {
       "relation": "depends_on",
-      "uri": "cmn://agentfirstkit.com/b3.2SPPFLXoA85arfaYNgoYcE4Uergq6P5yWDKtEczwptC6",
+      "uri": "cmn://agentfirstkit.com/b3.BdWPfSre93995vEEHwzsefavnYQyG1fwSFCrkfCrDF25",
       "id": "agent-first-data",
       "reason": "All CLI output and protocol fields use Agent-First Data suffix conventions"
     }

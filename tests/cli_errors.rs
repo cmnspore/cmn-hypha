@@ -491,14 +491,7 @@ fn test_skill_install_status_uninstall_custom_dir() {
     let dir = tempfile::tempdir().unwrap();
     let skills_dir = dir.path().to_string_lossy().to_string();
 
-    let install = env.hypha(&[
-        "skill",
-        "install",
-        "--agent",
-        "codex",
-        "--skills-dir",
-        &skills_dir,
-    ]);
+    let install = env.hypha(&["skill", "install", "--skills-dir", &skills_dir]);
     let text = combined_text(&install);
     assert!(install.status.success(), "skill install failed: {}", text);
     let json = parse_json_last_line(&text);
@@ -522,14 +515,7 @@ fn test_skill_install_status_uninstall_custom_dir() {
     );
     assert!(dir.path().join("cmn-hypha").join("SKILL.md").is_file());
 
-    let status = env.hypha(&[
-        "skill",
-        "status",
-        "--agent",
-        "codex",
-        "--skills-dir",
-        &skills_dir,
-    ]);
+    let status = env.hypha(&["skill", "status", "--skills-dir", &skills_dir]);
     let text = combined_text(&status);
     assert!(status.status.success(), "skill status failed: {}", text);
     let json = parse_json_last_line(&text);
@@ -550,14 +536,7 @@ fn test_skill_install_status_uninstall_custom_dir() {
         text
     );
 
-    let uninstall = env.hypha(&[
-        "skill",
-        "uninstall",
-        "--agent",
-        "codex",
-        "--skills-dir",
-        &skills_dir,
-    ]);
+    let uninstall = env.hypha(&["skill", "uninstall", "--skills-dir", &skills_dir]);
     let text = combined_text(&uninstall);
     assert!(
         uninstall.status.success(),

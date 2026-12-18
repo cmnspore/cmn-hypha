@@ -5,12 +5,6 @@ use crate::{cache, config, mycelium, skill_admin, spore, synapse, visitor};
 
 use super::*;
 
-fn emit_preflight_cli_error(message: &str, hint: &str) -> ExitCode {
-    let mut emitter = agent_first_data::CliEmitter::finite(agent_first_data::OutputFormat::Json)
-        .with_strict_protocol();
-    ExitCode::from(emitter.finish(agent_first_data::build_cli_error(message, Some(hint)), 2))
-}
-
 fn build_runtime(out: &Output) -> Result<tokio::runtime::Runtime, ExitCode> {
     tokio::runtime::Runtime::new().map_err(|e| {
         out.error_hint(
@@ -38,11 +32,11 @@ fn emit_startup(out: &Output, cli: &Cli, log: &agent_first_data::LogFilters) {
         if let Some(obj) = args.as_object_mut() {
             obj.insert(
                 "output".to_string(),
-                serde_json::Value::String(cli.output.clone()),
+                serde_json::Value::String(cli.output.as_str().to_string()),
             );
             obj.insert(
                 "output_to".to_string(),
-                serde_json::Value::String(cli.output_to.clone()),
+                serde_json::Value::String(cli.output_to.as_str().to_string()),
             );
             match serde_json::to_value(log.as_slice()) {
                 Ok(log_value) => {
@@ -60,28 +54,12 @@ fn emit_startup(out: &Output, cli: &Cli, log: &agent_first_data::LogFilters) {
     }
 }
 
-pub fn execute(cli: Cli) -> ExitCode {
-    let output_format = match agent_first_data::cli_parse_output(&cli.output) {
-        Ok(format) => format,
-        Err(message) => {
-            return emit_preflight_cli_error(
-                &message,
-                "use --output json, --output yaml, or --output plain",
-            );
-        }
-    };
-    let output_to = match agent_first_data::OutputTo::parse(&cli.output_to) {
-        Ok(output_to) => output_to,
-        Err(message) => {
-            return emit_preflight_cli_error(
-                &message,
-                "use --output-to split, --output-to stdout, or --output-to stderr",
-            );
-        }
-    };
-
+/// Run a resolved command. `emitter` is the one the CLI lifecycle built for
+/// the plan, used by verbs that write through it; the rest write through an
+/// [`Output`] on the same plan.
+pub fn execute(cli: Cli, emitter: &mut agent_first_data::ProcessEmitter) -> ExitCode {
     let log = agent_first_data::cli_parse_log_filters(&cli.log);
-    let out = Output::with_output_to(output_format, output_to);
+    let out = Output::with_output_to(cli.output, cli.output_to);
     emit_startup(&out, &cli, &log);
 
     let rt = match build_runtime(&out) {
@@ -421,6 +399,6 @@ pub fn execute(cli: Cli) -> ExitCode {
             ConfigAction::Set { key, value } => config::handle_set(&out, &key, &value),
         },
 
-        Commands::Skill { action } => skill_admin::handle_skill(&out, action),
+        Commands::Skill { request, .. } => skill_admin::handle_skill(&request, emitter),
     }
 }

@@ -54,9 +54,9 @@ A **shape** is one legal set of arguments that may appear together, under a stab
 - [`hypha replicate`](#hypha-replicate) — Copy spores to another domain without changing hashes
 - [`hypha search`](#hypha-search) — Search spores through a Synapse
 - [`hypha sense`](#hypha-sense) — Resolve a CMN URI and show its metadata
-- [`hypha skill install`](#hypha-skill-install) — Install or refresh the bundled skill
-- [`hypha skill status`](#hypha-skill-status) — Inspect whether the bundled skill is current
-- [`hypha skill uninstall`](#hypha-skill-uninstall) — Remove the bundled skill
+- [`hypha skill install`](#hypha-skill-install) — Install the CMN Hypha skill
+- [`hypha skill status`](#hypha-skill-status) — Report whether the CMN Hypha skill is installed, valid, and current
+- [`hypha skill uninstall`](#hypha-skill-uninstall) — Remove the CMN Hypha skill that cmn-hypha installed
 - [`hypha spawn`](#hypha-spawn) — Create a working copy of a spore
 - [`hypha synapse add`](#hypha-synapse-add) — Add a Synapse node
 - [`hypha synapse config`](#hypha-synapse-config) — Configure credentials for one Synapse
@@ -82,6 +82,10 @@ hypha absorb [--log <CATEGORY>...] <CMN_URL>... [--synapse <DOMAIN_OR_URL>] [--s
 ```
 hypha absorb [--log <CATEGORY>...] --discover [--synapse <DOMAIN_OR_URL>] [--synapse-token-secret <TOKEN>] [--max-depth <COUNT>]
 ```
+
+#### Shared defaults
+
+If omitted, `--max-depth` = `10`.
 
 Arguments across every shape above:
 
@@ -314,6 +318,8 @@ Trace descendants or ancestors of a spore
 hypha lineage [--log <CATEGORY>...] <CMN_URL> [--direction <in|out>] [--synapse <DOMAIN_OR_URL>] [--synapse-token-secret <TOKEN>] [--max-depth <COUNT>]
 ```
 
+If omitted, `--max-depth` = `10`.
+
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
@@ -422,6 +428,8 @@ hypha mycelium serve [--log <CATEGORY>...] [<DOMAIN>] [--site-path <PATH>] [--po
 
 Output: protocol events; `--output` json/yaml/plain (default `json`), `--output-to` stdout/stderr (default `stdout`); redirect with `--stdout-file` or `--stderr-file`.
 
+If omitted, `--port` = `8080`.
+
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
@@ -501,6 +509,10 @@ hypha release [--log <CATEGORY>...] --domain <DOMAIN> [--source <PATH>] [--site-
 hypha release [--log <CATEGORY>...] --domain <DOMAIN> [--source <PATH>] [--site-path <PATH>] --dist-git <URL> --dist-ref <REF> [--archive <zstd>] [--dry-run]
 ```
 
+#### Shared defaults
+
+If omitted, `--archive` = `zstd`.
+
 Arguments across every shape above:
 
 | Argument | Meaning |
@@ -548,6 +560,8 @@ Search spores through a Synapse
 hypha search [--log <CATEGORY>...] <QUERY> [--synapse <DOMAIN_OR_URL>] [--synapse-token-secret <TOKEN>] [--domain <DOMAIN>] [--license <SPDX>] [--bonds <RELATION:URI>] [--limit <COUNT>]
 ```
 
+If omitted, `--limit` = `20`.
+
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
@@ -575,81 +589,83 @@ hypha sense [--log <CATEGORY>...] <CMN_URL> [--id <SPORE_ID>]
 
 ### `hypha skill install`
 
-Install or refresh the bundled skill
+Install the CMN Hypha skill
 
-#### `skill_install_standard` — Use the selected agent's standard skills directory
-
-```
-hypha skill install [--log <CATEGORY>...] [--agent <all|codex|claude-code|opencode>] [--scope <personal|project>] [--force]
-```
-
-#### `skill_install_explicit_directory` — Use an explicit directory for one concrete agent
+#### `skill-install-standard` — Install into the standard skill folders
 
 ```
-hypha skill install [--log <CATEGORY>...] --agent <codex|claude-code|opencode> [--scope <personal|project>] --skills-dir <PATH> [--force]
+hypha skill install [--scope <personal|workspace>] [--force] [--log <CATEGORY>...]
+```
+
+If omitted, `--scope` = `personal`.
+
+#### `skill-install-directory` — Install into one skills directory
+
+```
+hypha skill install --skills-dir <PATH> [--force] [--log <CATEGORY>...]
 ```
 
 Arguments across every shape above:
 
 | Argument | Meaning |
 |---|---|
+| `--scope` | Standard folders under the home directory (personal) or the current directory (workspace) |
+| `--skills-dir` | One skills directory to use instead of the standard folders |
+| `--force` | Overwrite or remove a skill at the target path that cmn-hypha did not install |
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `--agent` | Agent target |
-| `--scope` | Install scope |
-| `--skills-dir` | Explicit skills directory |
-| `--force` | Replace an unmanaged target |
 
 ### `hypha skill status`
 
-Inspect whether the bundled skill is current
+Report whether the CMN Hypha skill is installed, valid, and current
 
-#### `skill_status_standard` — Use the selected agent's standard skills directory
-
-```
-hypha skill status [--log <CATEGORY>...] [--agent <all|codex|claude-code|opencode>] [--scope <personal|project>] [--force]
-```
-
-#### `skill_status_explicit_directory` — Use an explicit directory for one concrete agent
+#### `skill-status-standard` — Report on the standard skill folders
 
 ```
-hypha skill status [--log <CATEGORY>...] --agent <codex|claude-code|opencode> [--scope <personal|project>] --skills-dir <PATH> [--force]
+hypha skill status [--scope <personal|workspace>] [--log <CATEGORY>...]
+```
+
+If omitted, `--scope` = `personal`.
+
+#### `skill-status-directory` — Report on one skills directory
+
+```
+hypha skill status --skills-dir <PATH> [--log <CATEGORY>...]
 ```
 
 Arguments across every shape above:
 
 | Argument | Meaning |
 |---|---|
+| `--scope` | Standard folders under the home directory (personal) or the current directory (workspace) |
+| `--skills-dir` | One skills directory to use instead of the standard folders |
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `--agent` | Agent target |
-| `--scope` | Install scope |
-| `--skills-dir` | Explicit skills directory |
-| `--force` | Replace an unmanaged target |
 
 ### `hypha skill uninstall`
 
-Remove the bundled skill
+Remove the CMN Hypha skill that cmn-hypha installed
 
-#### `skill_uninstall_standard` — Use the selected agent's standard skills directory
-
-```
-hypha skill uninstall [--log <CATEGORY>...] [--agent <all|codex|claude-code|opencode>] [--scope <personal|project>] [--force]
-```
-
-#### `skill_uninstall_explicit_directory` — Use an explicit directory for one concrete agent
+#### `skill-uninstall-standard` — Remove from the standard skill folders
 
 ```
-hypha skill uninstall [--log <CATEGORY>...] --agent <codex|claude-code|opencode> [--scope <personal|project>] --skills-dir <PATH> [--force]
+hypha skill uninstall [--scope <personal|workspace>] [--force] [--log <CATEGORY>...]
+```
+
+If omitted, `--scope` = `personal`.
+
+#### `skill-uninstall-directory` — Remove from one skills directory
+
+```
+hypha skill uninstall --skills-dir <PATH> [--force] [--log <CATEGORY>...]
 ```
 
 Arguments across every shape above:
 
 | Argument | Meaning |
 |---|---|
+| `--scope` | Standard folders under the home directory (personal) or the current directory (workspace) |
+| `--skills-dir` | One skills directory to use instead of the standard folders |
+| `--force` | Overwrite or remove a skill at the target path that cmn-hypha did not install |
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `--agent` | Agent target |
-| `--scope` | Install scope |
-| `--skills-dir` | Explicit skills directory |
-| `--force` | Replace an unmanaged target |
 
 ### `hypha spawn`
 

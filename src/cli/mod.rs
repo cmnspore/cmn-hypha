@@ -5,6 +5,6 @@ mod run;
 mod spec;
 mod types;
 
-pub use resolve::parse_or_exit;
+pub use resolve::main_cli;
 pub use run::execute;
 pub use types::*;

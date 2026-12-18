@@ -2,10 +2,9 @@
 
 use serde::Serialize;
 
-#[derive(Serialize)]
 pub struct Cli {
-    pub output: String,
-    pub output_to: String,
+    pub output: agent_first_data::OutputFormat,
+    pub output_to: agent_first_data::OutputTo,
     pub log: Vec<String>,
     pub command: Commands,
 }
@@ -119,41 +118,13 @@ pub enum Commands {
         action: ConfigAction,
     },
     Skill {
+        /// Runs the verb; the fields below only echo it in the startup log.
+        #[serde(skip)]
+        request: agent_first_data::skill::SkillCliRequest,
+        action: agent_first_data::skill::SkillAction,
         #[serde(flatten)]
-        action: SkillCommand,
+        options: agent_first_data::skill::SkillOptions,
     },
-}
-
-#[derive(Serialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
-pub enum SkillCommand {
-    Status(SkillOptionsArg),
-    Install(SkillOptionsArg),
-    Uninstall(SkillOptionsArg),
-}
-
-#[derive(Serialize)]
-pub struct SkillOptionsArg {
-    pub agent: SkillAgentArg,
-    pub scope: SkillScopeArg,
-    pub skills_dir: Option<String>,
-    pub force: bool,
-}
-
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum SkillAgentArg {
-    All,
-    Codex,
-    ClaudeCode,
-    Opencode,
-}
-
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SkillScopeArg {
-    Personal,
-    Project,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]

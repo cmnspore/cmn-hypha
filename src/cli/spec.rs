@@ -12,9 +12,6 @@ const VERDICTS: [&str; 5] = ["sweet", "fresh", "safe", "rotten", "toxic"];
 const DISTRIBUTIONS: [&str; 2] = ["archive", "git"];
 const VERSION_CONTROLS: [&str; 2] = ["git", "none"];
 const DIRECTIONS: [&str; 2] = ["in", "out"];
-const SKILL_AGENTS: [&str; 4] = ["all", "codex", "claude-code", "opencode"];
-const SINGLE_SKILL_AGENTS: [&str; 3] = ["codex", "claude-code", "opencode"];
-const SKILL_SCOPES: [&str; 2] = ["personal", "project"];
 
 fn finite() -> OutputSpec {
     OutputSpec::protocol_finite(
@@ -54,11 +51,7 @@ impl Leaf {
         S: Into<String>,
     {
         Self {
-            command: CommandSpec::new(path).about(about).arg(
-                ArgSpec::option("--log", "CATEGORY")
-                    .repeatable()
-                    .about("Diagnostic category to emit; repeat or use comma-separated values"),
-            ),
+            command: CommandSpec::new(path).about(about).arg(log_arg()),
             required: Vec::new(),
             optional: vec!["log".to_string()],
             output: finite(),
@@ -163,14 +156,10 @@ pub fn cli_spec() -> Result<BuiltCliSpec, CliSpecError> {
         .command(cache_path())
         .command(CommandSpec::new(["config"]).about("View or modify Hypha configuration"))
         .command(config_list())
-        .command(config_set())
-        .command(CommandSpec::new(["skill"]).about("Manage the bundled Hypha agent skill"))
-        .command(skill(
-            "status",
-            "Inspect whether the bundled skill is current",
-        ))
-        .command(skill("install", "Install or refresh the bundled skill"))
-        .command(skill("uninstall", "Remove the bundled skill"));
+        .command(config_set());
+    for command in skill_commands() {
+        spec = spec.command(command);
+    }
     if let Some(build) = Some(env!("GIT_SHA")).filter(|sha| *sha != "unknown") {
         spec = spec.build_id(build);
     }
@@ -245,6 +234,7 @@ fn absorb() -> CommandSpec {
         .opt(synapse_token())
         .opt(
             ArgSpec::option_i64("--max-depth", "COUNT")
+                .range(0, i64::from(u32::MAX))
                 .default_i64(10)
                 .about("Maximum lineage depth"),
         );
@@ -505,6 +495,7 @@ fn lineage() -> CommandSpec {
         .opt(synapse_token())
         .opt(
             ArgSpec::option_i64("--max-depth", "COUNT")
+                .range(0, i64::from(u32::MAX))
                 .default_i64(10)
                 .about("Maximum traversal depth"),
         )
@@ -521,6 +512,7 @@ fn search() -> CommandSpec {
         .opt(ArgSpec::option("--bonds", "RELATION:URI").about("Comma-separated bond filters"))
         .opt(
             ArgSpec::option_i64("--limit", "COUNT")
+                .range(0, i64::from(u32::MAX))
                 .default_i64(20)
                 .about("Maximum number of results"),
         )
@@ -609,6 +601,7 @@ fn mycelium_serve() -> CommandSpec {
     .opt(site_path())
     .opt(
         ArgSpec::option_i64("--port", "PORT")
+            .range(0, i64::from(u16::MAX))
             .default_i64(8080)
             .about("TCP port"),
     )
@@ -757,49 +750,26 @@ fn config_set() -> CommandSpec {
         .single("set", "config_set")
 }
 
-fn skill(action: &str, about: &str) -> CommandSpec {
-    let leaf = Leaf::new(["skill", action], about)
-        .opt(
-            ArgSpec::option_enum("--agent", SKILL_AGENTS)
-                .value_name("AGENT")
-                .default("all")
-                .about("Agent target"),
-        )
-        .opt(
-            ArgSpec::option_enum("--scope", SKILL_SCOPES)
-                .value_name("SCOPE")
-                .default("personal")
-                .about("Install scope"),
-        )
-        .opt(ArgSpec::option("--skills-dir", "PATH").about("Explicit skills directory"))
-        .opt(ArgSpec::flag("--force").about("Replace an unmanaged target"));
-    let (command, _, optional, output) = leaf.parts();
-    let common: Vec<String> = optional
-        .iter()
-        .filter(|id| *id != "skills_dir" && *id != "agent")
-        .cloned()
-        .collect();
-    let action_id = format!("skill_{action}");
-    command
-        .combination(
-            Combination::new(format!("skill_{action}_standard"))
-                .action(action_id.clone())
-                .about("Use the selected agent's standard skills directory")
-                .optional(
-                    common
-                        .iter()
-                        .cloned()
-                        .chain(std::iter::once("agent".to_string())),
-                )
-                .output(output.clone()),
-        )
-        .combination(
-            Combination::new(format!("skill_{action}_explicit_directory"))
-                .action(action_id)
-                .about("Use an explicit directory for one concrete agent")
-                .fixed_one_of("agent", SINGLE_SKILL_AGENTS)
-                .required(["skills_dir"])
-                .optional(common)
-                .output(output),
-        )
+/// The diagnostic categories every command may emit.
+fn log_arg() -> ArgSpec {
+    ArgSpec::option("--log", "CATEGORY")
+        .repeatable()
+        .about("Diagnostic category to emit; repeat or use comma-separated values")
+}
+
+/// The shared skill verbs, plus the `--log` every Hypha command takes.
+fn skill_commands() -> Vec<CommandSpec> {
+    agent_first_data::skill::skill_cli_commands(&crate::skill_admin::SPEC, &finite())
+        .into_iter()
+        .map(|command| {
+            if command.combinations.is_empty() {
+                return command;
+            }
+            let mut command = command.arg(log_arg());
+            for combination in &mut command.combinations {
+                combination.optional.push("log".to_string());
+            }
+            command
+        })
+        .collect()
 }

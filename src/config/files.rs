@@ -152,7 +152,7 @@ fn save_existing_config(
             (Some(desired_value), Some(current_value)) if desired_value == current_value => {}
             (Some(desired_value), None) if Some(&desired_value) == default_value.as_ref() => {}
             (Some(desired_value), _) => {
-                current.set(key, desired_value).map_err(|error| {
+                current.set(&pointer(key), desired_value).map_err(|error| {
                     config_document_error(
                         "config_save_failed",
                         path,
@@ -163,7 +163,7 @@ fn save_existing_config(
                 changed = true;
             }
             (None, Some(_)) => {
-                current.unset(key).map_err(|error| {
+                current.unset(&pointer(key)).map_err(|error| {
                     config_document_error(
                         "config_save_failed",
                         path,
@@ -194,8 +194,13 @@ fn save_existing_config(
     })
 }
 
+/// Convert a dotted config key into the JSON Pointer the document API addresses by.
+fn pointer(key: &str) -> String {
+    format!("/{}", key.replace('.', "/"))
+}
+
 fn optional_value(doc: &Document, key: &str) -> Result<Option<Value>, DocumentError> {
-    match doc.value_at(key) {
+    match doc.value_at(&pointer(key)) {
         Ok(value) => Ok(Some(value)),
         Err(error) if error.code() == "document_path_not_found" => Ok(None),
         Err(error) => Err(error),

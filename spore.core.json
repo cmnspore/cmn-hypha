@@ -4,7 +4,7 @@
   "id": "cmn-hypha",
   "domain": "cmn.dev",
   "name": "CMN Hypha",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "synopsis": "The reference CMN client CLI — release spores, query synapses, resolve bonds, and manage your local mycelium.",
   "intent": [
     "Provide the reference CMN client: release signed spores, query Synapse indexers for discovery, resolve bonds, verify content, and manage the local workflow",
@@ -20,7 +20,8 @@
     "Make grow take an explicit target; remove the search for a latest version",
     "Establish a complete, signed site with mycelium root alone",
     "Add credentials per domain, proxies for .onion and .i2p, config unset, trust list and forget, and absorb --clean",
-    "Replace KEY=VALUE arguments by pairs, take tokens only from variables, files, or a prompt, and close the set of error codes"
+    "Replace KEY=VALUE arguments by pairs, take tokens only from variables, files, or a prompt, and close the set of error codes",
+    "Build on Windows again, which 0.6.0 did not"
   ],
   "bonds": [
     {

@@ -1,6 +1,6 @@
 [package]
 name = "cmn-hypha"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 description = "The reference CMN client CLI — release spores, query synapses, resolve bonds, and manage your local mycelium."
 license = "MIT"

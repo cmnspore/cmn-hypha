@@ -8,6 +8,7 @@ use agent_first_data::document::{
 
 use super::HyphaConfig;
 use crate::error::{ErrorCode, HyphaError, Result};
+#[cfg(unix)]
 use crate::files::PRIVATE_FILE_MODE;
 
 const CONFIG_MAX_BYTES: u64 = 1024 * 1024;
@@ -87,12 +88,12 @@ impl HyphaConfig {
             if !path.exists() {
                 let empty = Document::parse("", Format::Toml)
                     .map_err(|e| save_error(&path, "prepare", &e))?;
-                DocumentFile::create_atomic(
-                    &path,
-                    empty,
-                    CreateOptions::new().unix_mode(PRIVATE_FILE_MODE),
-                )
-                .map_err(|e| save_error(&path, "create", &e))?;
+                let options = CreateOptions::new();
+                // Windows has no mode bits; the file takes the access list of its directory.
+                #[cfg(unix)]
+                let options = options.unix_mode(PRIVATE_FILE_MODE);
+                DocumentFile::create_atomic(&path, empty, options)
+                    .map_err(|e| save_error(&path, "create", &e))?;
             }
             let mut file =
                 DocumentFile::open(&path, open_options()).map_err(|e| load_error(&path, &e))?;

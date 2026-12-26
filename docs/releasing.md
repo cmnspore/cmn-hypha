@@ -1,215 +1,157 @@
 # Releasing Spores
 
-Complete guide to releasing code on the CMN network.
-
-## Overview
-
-Publishing on CMN means making your code discoverable and verifiable through your own domain. You maintain full sovereignty - no central registry controls your packages.
-
-## Setup
-
-### 1. Domain Identity
-
-Your domain is your identity. Initialize it with an Ed25519 keypair:
+## The Site
 
 ```bash
-hypha mycelium root yourdomain.com
+hypha mycelium root yourdomain.com --name "Your Name" --synopsis "What you publish"
 ```
 
-This generates a keypair and creates `cmn.json` containing your public key. Deploy the `public/` directory to your domain's web server so that `https://yourdomain.com/.well-known/cmn.json` is accessible. No DNS TXT records are required.
+This makes a key pair, a catalog of your spores (the mycelium), and a signed `cmn.json` that
+names both. Everything is in `~/.cmn/mycelium/yourdomain.com/`:
 
-**Key Management:**
-- Private key: `$CMN_HOME/mycelium/{domain}/keys/private.pem`
-- Back up your private key securely
-- Losing it means losing publish ability for that domain
+| Path | Content |
+| :--- | :--- |
+| `keys/private.pem` | Your signing key. Back it up: without it, nobody can publish for the domain. |
+| `public/` | What the web server serves, at the root of the domain. |
 
-### 2. Mycelium Setup
+The endpoints in `cmn.json` are below `https://yourdomain.com`. If the files are elsewhere,
+such as on a CDN, pass `--endpoints-base-url URL`. `cmn.json` itself is always fetched from
+`https://yourdomain.com/.well-known/cmn.json`.
 
-Your mycelium is your site's catalog:
+Run the command again to change the description. The endpoints stay unless you pass
+`--endpoints-base-url`.
+
+With `--site-path PATH`, a site can be in any directory, for example in a repository.
+
+## The Description
+
+`spore.core.json` in the root of the project describes the spore. `hypha hatch` creates and
+changes it:
 
 ```bash
-# Create mycelium.json
-hypha mycelium root yourdomain.com --name "Your Name" --bio "Description"
+hypha hatch --id signing-lib --name "Signing Library" \
+  --synopsis "Ed25519 signatures" --license MIT \
+  --domain yourdomain.com --intent "Sign documents without a server"
 ```
 
-## Creating Spores
+| Member | |
+| :--- | :--- |
+| `name`, `synopsis` | Required. |
+| `domain` | The domain that publishes it. |
+| `id` | Stays the same across releases, and says which listed spore a release replaces. |
+| `intent` | What it is for. Repeat `--intent` for more entries. |
+| `mutations` | What changed from the spore before it. Repeat `--mutations`. |
+| `version` | A label for people. Nothing compares it. |
+| `license` | An SPDX identifier. |
+| `tree.entry`, `tree.media_type` | The file to open first, and the type of the content, for content that is not source code. |
+| `bonds` | Relations to other spores. |
 
-### Initialize
-
-```bash
-cd your-project
-hypha hatch --domain yourdomain.com
-```
-
-This creates `spore.core.json`:
-
-```json
-{
-  "id": "cmn-spec",
-  "domain": "cmn.dev",
-  "name": "CMN Protocol Specification",
-  "synopsis": "Code Mycelial Network - A sovereign-first protocol for code distribution",
-  "intent": ["spec simplification and strict domain validation"],
-  "mutations": [
-    "§05 URI: remove regex and pseudocode, use prose parsing steps",
-    "§05 URI §6: domain must be lowercase RFC 1123, reject uppercase instead of normalizing"
-  ],
-  "license": "CC0-1.0",
-  "bonds": [],
-  "tree": {
-    "algorithm": "blob_tree_blake3_nfc",
-    "exclude_names": [".git", ".cmn"],
-    "follow_rules": [".gitignore"]
-  }
-}
-```
-
-### Metadata Fields
-
-| Field | Required | Description |
-|-------|----------|-------------|
-| `id` | Yes | Unique identifier within your domain |
-| `domain` | Yes | Your publishing domain |
-| `name` | Yes | Human-readable name |
-| `synopsis` | Yes | One-line description |
-| `intent` | Yes | Why this release exists (array of strings) |
-| `mutations` | No | What changed relative to parent (array of strings) |
-| `license` | Yes | SPDX license identifier |
-| `bonds` | No | Links to related spores |
+The key, the content hash, the size, the time, and the bond to the previous release are filled
+in when you release.
 
 ### Bonds
 
-Link to related spores in `spore.core.json`:
+```bash
+hypha hatch bond set --uri "$URI" --relation depends_on --id signing-lib \
+  --reason "Verifies signatures"
+hypha hatch bond remove --uri "$URI"
+```
+
+Parameters of a bond are given as pairs: `--with KEY` followed by `--text TEXT` or
+`--json JSON`.
+
+`hatch bond sync` makes the bonds of one relation equal to a list, which suits scripts:
+
+```bash
+hypha hatch bond sync --relation follows --domain yourdomain.com --spec bonds.json
+hypha hatch bond sync --relation follows --domain yourdomain.com --spec bonds.json --check
+```
+
+`bonds.json` is an array in the order the bonds should have. Of each entry, only `id` is
+required:
 
 ```json
-{
-  "bonds": [
-    {
-      "uri": "cmn://cmn.dev/b3.8cQnH4xPmZ2vLkJdRt7wNbA9sF3eYgU1hK6pXq5",
-      "relation": "depends_on",
-      "id": "signing-lib",
-      "reason": "Provides Ed25519 signature verification"
-    }
-  ]
-}
+[
+  { "id": "strain-service", "reason": "Runs as a service" },
+  { "id": "strain-account", "domain": "other.example", "with": { "level": 2 } },
+  { "id": "local-lib", "source": "../local-lib" }
+]
 ```
 
-**Bond fields:** `uri` (required), `relation` (required), `id` (optional — used as bond directory name under `.cmn/bonds/`), `reason` (optional — why this bond exists).
+An entry without `uri` gets the URI of the spore that its domain's site lists under the id. If
+there is none, it gets the URI that releasing its `source` now would give; without `source`,
+that is the directory next to this one that is named like the id. For a site that is not in its
+usual place, pass `--site DOMAIN --path PATH`.
 
-**Relation Types (in spore.core.json):**
-- `depends_on` - Runtime/build dependency
-- `follows` - Convention/standard adhered to
-- `extends` - Strain family hierarchy
+With `--check` nothing is written, and the exit code is 7 if something differs.
 
-**Auto-injected at release time** (must not appear in spore.core.json):
-- `spawned_from` - Derived from this spore (read from `.cmn/spawned-from/`)
-- `absorbed_from` - Merged changes from this spore
-- `depends_on` - Runtime dependency
-- `follows` - Convention or standard this spore adheres to
-- `extends` - Strain family hierarchy
-
-## Release Methods
-
-### Archive (Default)
-
-Archives are the default and recommended distribution method:
+## Release
 
 ```bash
+hypha release --domain yourdomain.com --dry-run     # show the URI
 hypha release --domain yourdomain.com
 ```
 
-**Result:**
-- Generates `.tar.zst` archive (zstd compressed)
-- Deterministic: reproducible tar (sorted files, zero timestamps)
-- Visitors download and extract
+A release hashes the files, signs the description, writes it with the content to the site, and
+lists it. Set `defaults.domain` to leave out `--domain`.
 
-**Format options:**
+Files that `.gitignore` excludes are not published, and neither are `.git` and `.cmn`. Links
+and special files are errors.
 
-```bash
-hypha release --domain yourdomain.com --archive zstd   # default and currently the only supported generation format
-```
+Releasing the same content with the same description again changes nothing and returns the
+existing URI. After a change, the new spore names the previous one with the same `id` as its
+origin (`spawned_from`), and replaces it in the list. The first release of a working copy made
+by `hypha spawn` names the spore it was made from. `--parent URI` chooses another origin.
+Nothing is written to the project.
 
-### External Git Reference
+### Delivery
 
-For projects hosted on public git providers:
+| Option | |
+| :--- | :--- |
+| `--dist archive` | One compressed file. The default, and good for source code. |
+| `--dist tree` | One file per distinct content. Visitors fetch only what they lack or choose, and unchanged files are not uploaded again. Good for large files. |
+| `--expanded` | Also publish the files under their own names, for web servers and people. |
+| `--access restricted` | Say that the content needs a credential. Your web server has to ask for it. |
+| `--replicable no` | Do not permit others to host it. |
+| `--git-url URL`, `--git-ref REF` | Where the source repository is, for people. Hypha never clones it. |
 
-```bash
-hypha release --domain yourdomain.com --dist-git https://github.com/user/repo --dist-ref v1.0.0
-```
+Repeat `--dist` to offer both ways, the better one first. What you leave out stays as in the
+previous release, except for the git ref when the content changed. Changing only the delivery
+keeps the URI.
 
-**Result:**
-- Spore points to external git URL + ref
-- Archive is also generated as fallback
-- Visitors can choose git or archive source
+## Upload
 
-## Publishing Workflow
+Copy `public/` to the web server. Upload `.well-known/cmn.json` last, because it names the
+other files. All files except `cmn.json` have names that follow from their content, so they can
+be cached forever.
 
-### 1. Prepare Release
+To try a site before uploading it, run `hypha mycelium serve yourdomain.com`.
 
-Ensure your `spore.core.json` has intent set:
-
-```bash
-hypha hatch --intent "v1.0 release"
-```
-
-### 2. Release
-
-```bash
-hypha release --domain yourdomain.com
-```
-
-This signs and publishes the spore with a zstd archive, and updates the mycelium catalog in one step.
-
-### 3. Notify Network (Optional)
-
-Push to Synapse for discovery:
+Then tell a Synapse, if you want to be found:
 
 ```bash
-hypha mycelium pulse --synapse https://synapse.example.com --file ~/.cmn/mycelium/yourdomain.com/public/cmn/mycelium/<hash>.json
+hypha mycelium pulse --synapse synapse.cmn.dev \
+  --file ~/.cmn/mycelium/yourdomain.com/public/.well-known/cmn.json
 ```
 
-## Hosting Requirements
-
-### Static Files
-
-Your domain must serve:
-
-```
-https://yourdomain.com/.well-known/cmn.json              # Domain entry point
-https://yourdomain.com/cmn/mycelium/b3.<hash>.json   # Mycelium manifest
-https://yourdomain.com/cmn/spore/b3.<hash>.json      # Spore manifests
-https://yourdomain.com/cmn/archive/<name>.tar.zst          # Archive files
-```
-
-Any static file hosting works: CDN, S3, nginx, Cloudflare Workers, etc.
-
-## Updating Releases
-
-### New Version
+## Withdraw
 
 ```bash
-# Make changes and update intent
-hypha hatch --intent "New feature"
-
-# Release (signs spore and updates mycelium)
-hypha release --domain yourdomain.com
+hypha mycelium spore yank --id signing-lib            # take it off the list
+hypha mycelium spore unyank --id signing-lib          # put it back
+hypha mycelium spore yank --id signing-lib --purge    # delete its files too
 ```
 
-### Deprecation
+A spore that is not listed can still be fetched by its URI. `--purge` breaks references to it,
+and cannot take back copies. `--hash` instead of `--id` names a spore without an id, or one of
+another author.
 
-Add to spore.core.json:
+## Host Spores of Others
 
-```json
-{
-  "deprecated": true,
-  "deprecated_message": "Use cmn://yourdomain.com/b3.<newversion> instead"
-}
+```bash
+hypha replicate "$URI" --domain yourdomain.com
+hypha replicate --refs --domain yourdomain.com        # all that spore.core.json bonds to
 ```
 
-## Best Practices
-
-1. **Semantic Versioning** - Use git tags like `v1.0.0`
-2. **Clear Intent** - Write descriptive intent fields
-3. **License Explicitly** - Always specify SPDX identifier
-4. **Reference Origins** - Credit spawned_from sources
-5. **Backup Keys** - Store private keys securely offline
+A replica has the same hash and the signature of its author; your domain signs only that it
+hosts it. If the host of a spore does not permit replicas, the command fails.

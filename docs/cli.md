@@ -4,7 +4,7 @@
 
 The reference CMN client CLI — release spores, query synapses, resolve bonds, and manage your local mycelium.
 
-`hypha` is compiled from a closed `cli-spec-v1` registry: one source for argv parsing, typed invocation values, which parameter combinations are legal, output contracts, and help. An invocation runs only when it matches exactly one registered combination.
+`hypha` is compiled from a closed `cli-spec-v2` registry: one source for argv parsing, typed invocation values, which parameter combinations are legal, output contracts, and help. An invocation runs only when it matches exactly one registered combination.
 
 ## Global arguments
 
@@ -25,105 +25,142 @@ A **shape** is one legal set of arguments that may appear together, under a stab
 
 ## Commands
 
-- [`hypha absorb`](#hypha-absorb) — Prepare spores for AI-assisted merge
-- [`hypha bond`](#hypha-bond) — Fetch bonds from spore.core.json
-- [`hypha cache clean`](#hypha-cache-clean) — Remove old or all cached items
+- [`hypha absorb`](#hypha-absorb) — Lay out spores for merging into this one
+- [`hypha bond`](#hypha-bond) — Fetch the spores that spore.core.json bonds to
+- [`hypha cache clean`](#hypha-cache-clean) — Remove cached content; trust and verdicts stay
 - [`hypha cache list`](#hypha-cache-list) — List cached spores
-- [`hypha cache path`](#hypha-cache-path) — Show a cached spore's filesystem path
-- [`hypha config list`](#hypha-config-list) — Show merged Hypha configuration
-- [`hypha config set`](#hypha-config-set) — Set one dotted configuration key
-- [`hypha grow`](#hypha-grow) — Update a spawned working copy through Synapse lineage
-- [`hypha hatch`](#hypha-hatch) — Create or update spore.core.json
+- [`hypha cache path`](#hypha-cache-path) — Show where a reviewed spore is
+- [`hypha config list`](#hypha-config-list) — Show the effective configuration
+- [`hypha config set`](#hypha-config-set) — Set a key
+- [`hypha config unset`](#hypha-config-unset) — Return a key to its default
+- [`hypha credential list`](#hypha-credential-list) — List domains with a stored token
+- [`hypha credential remove`](#hypha-credential-remove) — Remove a stored token
+- [`hypha credential set`](#hypha-credential-set) — Store the token that a domain asks for; it is sent to that domain only
+- [`hypha grow`](#hypha-grow) — Switch an unmodified working copy to another spore
+- [`hypha hatch`](#hypha-hatch) — Create or change spore.core.json
 - [`hypha hatch bond clear`](#hypha-hatch-bond-clear) — Remove every bond
-- [`hypha hatch bond remove`](#hypha-hatch-bond-remove) — Remove bonds matching a URI, relation, or both
-- [`hypha hatch bond set`](#hypha-hatch-bond-set) — Add or update one bond by URI
-- [`hypha hatch bond sync`](#hypha-hatch-bond-sync) — Reconcile one relation to a declarative JSON spec
-- [`hypha hatch tree set`](#hypha-hatch-tree-set) — Set tree hashing configuration
-- [`hypha hatch tree show`](#hypha-hatch-tree-show) — Show tree hashing configuration
-- [`hypha lineage`](#hypha-lineage) — Trace descendants or ancestors of a spore
-- [`hypha mycelium nutrient add`](#hypha-mycelium-nutrient-add) — Add or update one nutrient method
-- [`hypha mycelium nutrient clear`](#hypha-mycelium-nutrient-clear) — Remove every nutrient method
-- [`hypha mycelium nutrient remove`](#hypha-mycelium-nutrient-remove) — Remove one nutrient method
-- [`hypha mycelium pulse`](#hypha-mycelium-pulse) — Send a signed mycelium to a Synapse
-- [`hypha mycelium root`](#hypha-mycelium-root) — Establish or update a domain site
-- [`hypha mycelium serve`](#hypha-mycelium-serve) — Serve a local mycelium site over HTTP
-- [`hypha mycelium spore unyank`](#hypha-mycelium-spore-unyank) — Restore a delisted spore from its retained manifest
-- [`hypha mycelium spore yank`](#hypha-mycelium-spore-yank) — Delist a spore while retaining published bytes
-- [`hypha mycelium status`](#hypha-mycelium-status) — Show local site status
-- [`hypha release`](#hypha-release) — Sign and publish a spore
-- [`hypha replicate`](#hypha-replicate) — Copy spores to another domain without changing hashes
+- [`hypha hatch bond remove`](#hypha-hatch-bond-remove) — Remove bonds
+- [`hypha hatch bond set`](#hypha-hatch-bond-set) — Add or change a bond
+- [`hypha hatch bond sync`](#hypha-hatch-bond-sync) — Make the bonds of one relation equal to a list
+- [`hypha lineage`](#hypha-lineage) — Show the descendants or origins of a spore
+- [`hypha mycelium nutrient add`](#hypha-mycelium-nutrient-add) — Add a method, or replace it
+- [`hypha mycelium nutrient clear`](#hypha-mycelium-nutrient-clear) — Remove every method
+- [`hypha mycelium nutrient remove`](#hypha-mycelium-nutrient-remove) — Remove a method
+- [`hypha mycelium pulse`](#hypha-mycelium-pulse) — Send a signed document to a Synapse
+- [`hypha mycelium root`](#hypha-mycelium-root) — Establish the site of a domain, or change it
+- [`hypha mycelium serve`](#hypha-mycelium-serve) — Serve a site on this computer only
+- [`hypha mycelium spore unyank`](#hypha-mycelium-spore-unyank) — Put a spore whose files are still there back on the list
+- [`hypha mycelium spore yank`](#hypha-mycelium-spore-yank) — Take a spore off the list
+- [`hypha mycelium status`](#hypha-mycelium-status) — Show sites, a site, or one of its spores
+- [`hypha release`](#hypha-release) — Sign a spore and publish it on a site
+- [`hypha replicate`](#hypha-replicate) — Host spores of other domains under the same hash
 - [`hypha search`](#hypha-search) — Search spores through a Synapse
-- [`hypha sense`](#hypha-sense) — Resolve a CMN URI and show its metadata
+- [`hypha sense`](#hypha-sense) — Resolve a CMN URI and show the verified documents
 - [`hypha skill install`](#hypha-skill-install) — Install the CMN Hypha skill
 - [`hypha skill status`](#hypha-skill-status) — Report whether the CMN Hypha skill is installed, valid, and current
 - [`hypha skill uninstall`](#hypha-skill-uninstall) — Remove the CMN Hypha skill that cmn-hypha installed
-- [`hypha spawn`](#hypha-spawn) — Create a working copy of a spore
-- [`hypha synapse add`](#hypha-synapse-add) — Add a Synapse node
-- [`hypha synapse config`](#hypha-synapse-config) — Configure credentials for one Synapse
-- [`hypha synapse discover`](#hypha-synapse-discover) — Discover Synapse instances
-- [`hypha synapse health`](#hypha-synapse-health) — Check one Synapse instance
-- [`hypha synapse list`](#hypha-synapse-list) — List configured Synapse nodes
-- [`hypha synapse remove`](#hypha-synapse-remove) — Remove a Synapse node
-- [`hypha synapse use`](#hypha-synapse-use) — Select the default Synapse node
-- [`hypha taste`](#hypha-taste) — Download a spore for review or record a verdict
+- [`hypha spawn`](#hypha-spawn) — Make a working copy of a spore
+- [`hypha synapse add`](#hypha-synapse-add) — Add a node
+- [`hypha synapse config`](#hypha-synapse-config) — Store or remove the token of a node
+- [`hypha synapse discover`](#hypha-synapse-discover) — Find other Synapse nodes
+- [`hypha synapse health`](#hypha-synapse-health) — Ask a node what it is and offers
+- [`hypha synapse list`](#hypha-synapse-list) — List configured nodes
+- [`hypha synapse remove`](#hypha-synapse-remove) — Remove a node
+- [`hypha synapse use`](#hypha-synapse-use) — Make a node the default
+- [`hypha taste`](#hypha-taste) — Fetch a spore for review, or record a verdict
+- [`hypha trust forget`](#hypha-trust-forget) — Trust the next state of a domain as if it were new; ask its owner first
+- [`hypha trust list`](#hypha-trust-list) — List known domains and their keys
 
 ### `hypha absorb`
 
-Prepare spores for AI-assisted merge
+Lay out spores for merging into this one
 
-#### `absorb_explicit` — Absorb the listed URIs
-
-```
-hypha absorb [--log <CATEGORY>...] <CMN_URL>... [--synapse <DOMAIN_OR_URL>] [--synapse-token-secret <TOKEN>] [--max-depth <COUNT>]
-```
-
-#### `absorb_discover` — Discover descendants and absorb them
+#### `absorb` — Absorb the spores named
 
 ```
-hypha absorb [--log <CATEGORY>...] --discover [--synapse <DOMAIN_OR_URL>] [--synapse-token-secret <TOKEN>] [--max-depth <COUNT>]
+hypha absorb [--log <CATEGORY>...] <CMN_URL>...
 ```
 
-#### Shared defaults
+#### `absorb_discover` — Absorb what descends from the upstream
+
+```
+hypha absorb [--log <CATEGORY>...] --discover [--max-depth <COUNT>] [--synapse <DOMAIN_OR_URL>] [--synapse-token-secret-env <VAR>|--synapse-token-secret-file <PATH>]
+```
 
 If omitted, `--max-depth` = `10`.
+
+#### `absorb_clean` — Remove what was laid out
+
+```
+hypha absorb [--log <CATEGORY>...] --clean
+```
 
 Arguments across every shape above:
 
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `CMN_URL` | One or more spore URIs |
-| `--discover` | Discover descendants through Synapse |
-| `--synapse` | Synapse domain or URL |
-| `--synapse-token-secret` | Authentication token overriding the configured Synapse token |
-| `--max-depth` | Maximum lineage depth |
+| `CMN_URL` | Spores to absorb |
+| `--discover` | Ask a Synapse for descendants of the tracked upstream |
+| `--max-depth` | Steps to follow from the spore |
+| `--synapse` | Synapse node to use |
+| `--synapse-token-secret-env` | Token for the Synapse, instead of SYNAPSE_TOKEN_SECRET or the stored one, from an environment variable |
+| `--synapse-token-secret-file` | Token for the Synapse, instead of SYNAPSE_TOKEN_SECRET or the stored one, from a file, or - for stdin |
+| `--clean` | Remove .cmn/absorb |
 
 ### `hypha bond`
 
-Fetch bonds from spore.core.json
+Fetch the spores that spore.core.json bonds to
+
+#### `bond` — Fetch what is missing
 
 ```
-hypha bond [--log <CATEGORY>...] [--clean] [--status]
+hypha bond [--log <CATEGORY>...]
 ```
+
+#### `bond_status` — Show which bonds are fetched
+
+```
+hypha bond [--log <CATEGORY>...] --status
+```
+
+#### `bond_clean` — Remove fetched spores no longer bonded to
+
+```
+hypha bond [--log <CATEGORY>...] --clean
+```
+
+Arguments across every shape above:
 
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `--clean` | Remove cached bonds no longer declared |
-| `--status` | Show status without fetching |
+| `--status` | Show without fetching |
+| `--clean` | Remove what is no longer declared |
 
 ### `hypha cache clean`
 
-Remove old or all cached items
+Remove cached content; trust and verdicts stay
+
+#### `cache_clean` — Remove everything
 
 ```
-hypha cache clean [--log <CATEGORY>...] [--all]
+hypha cache clean [--log <CATEGORY>...] --all
 ```
+
+#### `cache_clean_old` — Remove what was not used for some time
+
+```
+hypha cache clean [--log <CATEGORY>...] --older-than-days <DAYS>
+```
+
+Arguments across every shape above:
 
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `--all` | Remove every cached item |
+| `--all` | Remove everything |
+| `--older-than-days` | Remove what was not used for this long |
 
 ### `hypha cache list`
 
@@ -139,7 +176,7 @@ hypha cache list [--log <CATEGORY>...]
 
 ### `hypha cache path`
 
-Show a cached spore's filesystem path
+Show where a reviewed spore is
 
 ```
 hypha cache path [--log <CATEGORY>...] <CMN_URL>
@@ -148,11 +185,11 @@ hypha cache path [--log <CATEGORY>...] <CMN_URL>
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `CMN_URL` | Spore URI |
+| `CMN_URL` | Spore |
 
 ### `hypha config list`
 
-Show merged Hypha configuration
+Show the effective configuration
 
 ```
 hypha config list [--log <CATEGORY>...]
@@ -164,7 +201,7 @@ hypha config list [--log <CATEGORY>...]
 
 ### `hypha config set`
 
-Set one dotted configuration key
+Set a key
 
 ```
 hypha config set [--log <CATEGORY>...] <KEY> <VALUE>
@@ -173,44 +210,98 @@ hypha config set [--log <CATEGORY>...] <KEY> <VALUE>
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `KEY` | Dotted configuration path |
+| `KEY` | Dotted configuration key |
 | `VALUE` | Value to store |
+
+### `hypha config unset`
+
+Return a key to its default
+
+```
+hypha config unset [--log <CATEGORY>...] <KEY>
+```
+
+| Argument | Meaning |
+|---|---|
+| `--log` | Diagnostic category to emit; repeat or use comma-separated values |
+| `KEY` | Dotted configuration key |
+
+### `hypha credential list`
+
+List domains with a stored token
+
+```
+hypha credential list [--log <CATEGORY>...]
+```
+
+| Argument | Meaning |
+|---|---|
+| `--log` | Diagnostic category to emit; repeat or use comma-separated values |
+
+### `hypha credential remove`
+
+Remove a stored token
+
+```
+hypha credential remove [--log <CATEGORY>...] <DOMAIN>
+```
+
+| Argument | Meaning |
+|---|---|
+| `--log` | Diagnostic category to emit; repeat or use comma-separated values |
+| `DOMAIN` | Domain that hosts the content |
+
+### `hypha credential set`
+
+Store the token that a domain asks for; it is sent to that domain only
+
+```
+hypha credential set [--log <CATEGORY>...] <DOMAIN> (--token-secret-env <VAR>|--token-secret-file <PATH>|--token-secret-prompt)
+```
+
+| Argument | Meaning |
+|---|---|
+| `--log` | Diagnostic category to emit; repeat or use comma-separated values |
+| `DOMAIN` | Domain that hosts the content |
+| `--token-secret-env` | Bearer token, from an environment variable |
+| `--token-secret-file` | Bearer token, from a file, or - for stdin |
+| `--token-secret-prompt` | Bearer token, asked for on the terminal without echo |
 
 ### `hypha grow`
 
-Update a spawned working copy through Synapse lineage
+Switch an unmodified working copy to another spore
 
 ```
-hypha grow [--log <CATEGORY>...] [--dist <archive|git>] [--synapse <DOMAIN_OR_URL>] [--synapse-token-secret <TOKEN>] [--bond]
+hypha grow [--log <CATEGORY>...] <CMN_URL> [--bond]
 ```
 
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `--dist` | Override the distribution source |
-| `--synapse` | Synapse domain or URL |
-| `--synapse-token-secret` | Authentication token overriding the configured Synapse token |
-| `--bond` | Update and fetch bonds too |
+| `CMN_URL` | Spore to switch to |
+| `--bond` | Fetch its bonds too |
 
 ### `hypha hatch`
 
-Create or update spore.core.json
+Create or change spore.core.json
 
 ```
-hypha hatch [--log <CATEGORY>...] [--id <ID>] [--version <VERSION>] [--name <NAME>] [--domain <DOMAIN>] [--synopsis <TEXT>] [--intent <TEXT>...] [--mutations <TEXT>...] [--license <SPDX>]
+hypha hatch [--log <CATEGORY>...] [--id <ID>] [--name <NAME>] [--version <VERSION>] [--domain <DOMAIN>] [--synopsis <TEXT>] [--intent <TEXT>...] [--mutations <TEXT>...] [--license <SPDX>] [--entry <PATH>] [--media-type <TYPE>]
 ```
 
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `--id` | Opaque spore identifier |
-| `--version` | Spore version |
+| `--id` | Name that stays the same across releases |
 | `--name` | Display name |
-| `--domain` | Publisher domain |
+| `--version` | Label for people; never compared |
+| `--domain` | Domain that will publish it |
 | `--synopsis` | Short description |
-| `--intent` | Permanent intent; repeat for more entries |
-| `--mutations` | Changes from the parent; repeat for more entries |
+| `--intent` | What it is for; repeat for more |
+| `--mutations` | Change from the spore before it; repeat for more |
 | `--license` | SPDX license identifier |
+| `--entry` | File to open first |
+| `--media-type` | Media type of the content |
 
 ### `hypha hatch bond clear`
 
@@ -226,15 +317,15 @@ hypha hatch bond clear [--log <CATEGORY>...]
 
 ### `hypha hatch bond remove`
 
-Remove bonds matching a URI, relation, or both
+Remove bonds
 
-#### `hatch_bond_remove_uri` — Match by URI, optionally narrowed by relation
+#### `hatch_bond_remove` — Match by target, and by relation if given
 
 ```
 hypha hatch bond remove [--log <CATEGORY>...] --uri <CMN_URL> [--relation <RELATION>]
 ```
 
-#### `hatch_bond_remove_relation` — Match every bond with one relation
+#### `hatch_bond_remove_relation` — Remove all bonds of a relation
 
 ```
 hypha hatch bond remove [--log <CATEGORY>...] --relation <RELATION>
@@ -245,164 +336,144 @@ Arguments across every shape above:
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `--uri` | URI to match |
+| `--uri` | Target to match |
 | `--relation` | Relation to match |
 
 ### `hypha hatch bond set`
 
-Add or update one bond by URI
+Add or change a bond
 
 ```
-hypha hatch bond set [--log <CATEGORY>...] --uri <CMN_URL> [--relation <RELATION>] [--id <ID>] [--reason <TEXT>] [--with <KEY=VALUE>...]
+hypha hatch bond set [--log <CATEGORY>...] --uri <CMN_URL> [--relation <RELATION>] [--id <ID>] [--reason <TEXT>] [--with <KEY> (--text <TEXT>|--json <JSON>)]...
 ```
 
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `--uri` | Bond URI and match key |
-| `--relation` | Bond relation |
-| `--id` | Bond id |
-| `--reason` | Why this bond exists |
-| `--with` | Bond parameter with a JSON value |
+| `--uri` | Target; an existing bond matches by it |
+| `--relation` | Relation; needed for a new bond |
+| `--id` | Id of the target |
+| `--reason` | Why the bond exists |
+| `--with` | Name of a parameter; its value follows as --text or --json |
+| `--text` | Text value of the parameter before it |
+| `--json` | JSON value of the parameter before it |
 
 ### `hypha hatch bond sync`
 
-Reconcile one relation to a declarative JSON spec
+Make the bonds of one relation equal to a list
 
 ```
-hypha hatch bond sync [--log <CATEGORY>...] --relation <RELATION> --spec <PATH_OR_STDIN> [--domain <DOMAIN>] [--site-path <PATH>] [--site <DOMAIN=PATH>...] [--check]
-```
-
-| Argument | Meaning |
-|---|---|
-| `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `--relation` | Relation to reconcile; a desired URI in another relation is an error |
-| `--spec` | JSON array [{id, domain?, reason?, with?, uri?}] from file or stdin (-); spec order is preserved and with is replaced |
-| `--domain` | Domain used to resolve omitted URIs for entries without their own domain |
-| `--site-path` | Custom mycelium site directory |
-| `--site` | Mycelium site directory for entries on DOMAIN; repeat per domain |
-| `--check` | Report drift without writing; exit 7 includes order changes (reordered=true) |
-
-### `hypha hatch tree set`
-
-Set tree hashing configuration
-
-```
-hypha hatch tree set [--log <CATEGORY>...] [--algorithm <ALGORITHM>] [--exclude-names <NAME>...] [--follow-rules <FILE>...]
+hypha hatch bond sync [--log <CATEGORY>...] --relation <RELATION> --spec <PATH> [--domain <DOMAIN>] [--site <DOMAIN> (--path <PATH>)]... [--check]
 ```
 
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `--algorithm` | Tree hash algorithm |
-| `--exclude-names` | File or directory name to exclude |
-| `--follow-rules` | Ignore-rule file to follow |
-
-### `hypha hatch tree show`
-
-Show tree hashing configuration
-
-```
-hypha hatch tree show [--log <CATEGORY>...]
-```
-
-| Argument | Meaning |
-|---|---|
-| `--log` | Diagnostic category to emit; repeat or use comma-separated values |
+| `--relation` | Relation to change; others stay as they are |
+| `--spec` | JSON array of {id, uri?, domain?, source?, reason?, with?} in a file, or - for stdin |
+| `--domain` | Domain of entries that name none |
+| `--site` | Domain whose site is elsewhere; its directory follows as --path |
+| `--path` | Site directory of the domain before it |
+| `--check` | Only compare; exit 7 if something differs |
 
 ### `hypha lineage`
 
-Trace descendants or ancestors of a spore
+Show the descendants or origins of a spore
 
 ```
-hypha lineage [--log <CATEGORY>...] <CMN_URL> [--direction <in|out>] [--synapse <DOMAIN_OR_URL>] [--synapse-token-secret <TOKEN>] [--max-depth <COUNT>]
+hypha lineage [--log <CATEGORY>...] <CMN_URL> [--direction <in|out>] [--relation <RELATION>...] [--max-depth <COUNT>] [--synapse <DOMAIN_OR_URL>] [--synapse-token-secret-env <VAR>|--synapse-token-secret-file <PATH>]
 ```
 
-If omitted, `--max-depth` = `10`.
+If omitted, `--direction` = `in`, `--max-depth` = `10`.
 
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `CMN_URL` | Spore URI |
-| `--direction` | in for descendants, out for ancestors |
-| `--synapse` | Synapse domain or URL |
-| `--synapse-token-secret` | Authentication token overriding the configured Synapse token |
-| `--max-depth` | Maximum traversal depth |
+| `CMN_URL` | Spore to start from |
+| `--direction` | in for descendants, out for origins |
+| `--relation` | Follow this relation instead of spawned_from and absorbed_from |
+| `--max-depth` | Steps to follow from the spore |
+| `--synapse` | Synapse node to use |
+| `--synapse-token-secret-env` | Token for the Synapse, instead of SYNAPSE_TOKEN_SECRET or the stored one, from an environment variable |
+| `--synapse-token-secret-file` | Token for the Synapse, instead of SYNAPSE_TOKEN_SECRET or the stored one, from a file, or - for stdin |
 
 ### `hypha mycelium nutrient add`
 
-Add or update one nutrient method
+Add a method, or replace it
 
 ```
-hypha mycelium nutrient add [--log <CATEGORY>...] <DOMAIN> --type <TYPE> [--with <KEY=VALUE>...] [--site-path <PATH>]
+hypha mycelium nutrient add [--log <CATEGORY>...] [<DOMAIN>] [--site-path <PATH>] --type <TYPE> [--with <KEY> (--text <TEXT>|--json <JSON>)]...
 ```
 
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `DOMAIN` | Domain name |
-| `--type` | Nutrient method type |
-| `--with` | Nutrient parameter with a JSON value |
-| `--site-path` | Custom mycelium site directory |
+| `DOMAIN` | Domain of the site |
+| `--site-path` | Site directory instead of the one below CMN_HOME |
+| `--type` | Type of the method |
+| `--with` | Name of a parameter; its value follows as --text or --json |
+| `--text` | Text value of the parameter before it |
+| `--json` | JSON value of the parameter before it |
 
 ### `hypha mycelium nutrient clear`
 
-Remove every nutrient method
+Remove every method
 
 ```
-hypha mycelium nutrient clear [--log <CATEGORY>...] <DOMAIN> [--site-path <PATH>]
+hypha mycelium nutrient clear [--log <CATEGORY>...] [<DOMAIN>] [--site-path <PATH>]
 ```
 
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `DOMAIN` | Domain name |
-| `--site-path` | Custom mycelium site directory |
+| `DOMAIN` | Domain of the site |
+| `--site-path` | Site directory instead of the one below CMN_HOME |
 
 ### `hypha mycelium nutrient remove`
 
-Remove one nutrient method
+Remove a method
 
 ```
-hypha mycelium nutrient remove [--log <CATEGORY>...] <DOMAIN> --type <TYPE> [--site-path <PATH>]
+hypha mycelium nutrient remove [--log <CATEGORY>...] [<DOMAIN>] [--site-path <PATH>] --type <TYPE>
 ```
 
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `DOMAIN` | Domain name |
-| `--type` | Nutrient method type |
-| `--site-path` | Custom mycelium site directory |
+| `DOMAIN` | Domain of the site |
+| `--site-path` | Site directory instead of the one below CMN_HOME |
+| `--type` | Type of the method |
 
 ### `hypha mycelium pulse`
 
-Send a signed mycelium to a Synapse
+Send a signed document to a Synapse
 
 ```
-hypha mycelium pulse [--log <CATEGORY>...] --file <PATH> [--synapse <DOMAIN_OR_URL>] [--synapse-token-secret <TOKEN>]
+hypha mycelium pulse [--log <CATEGORY>...] --file <PATH> [--synapse <DOMAIN_OR_URL>] [--synapse-token-secret-env <VAR>|--synapse-token-secret-file <PATH>]
 ```
 
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `--file` | Signed mycelium JSON file |
-| `--synapse` | Synapse domain or URL |
-| `--synapse-token-secret` | Authentication token overriding the configured Synapse token |
+| `--file` | cmn.json, mycelium, spore, or taste report |
+| `--synapse` | Synapse node to use |
+| `--synapse-token-secret-env` | Token for the Synapse, instead of SYNAPSE_TOKEN_SECRET or the stored one, from an environment variable |
+| `--synapse-token-secret-file` | Token for the Synapse, instead of SYNAPSE_TOKEN_SECRET or the stored one, from a file, or - for stdin |
 
 ### `hypha mycelium root`
 
-Establish or update a domain site
+Establish the site of a domain, or change it
 
-#### `mycelium_root_domain` — Create or update an explicitly named domain
-
-```
-hypha mycelium root [--log <CATEGORY>...] <DOMAIN> [--site-path <PATH>] [--name <NAME>] [--synopsis <TEXT>] [--bio <MARKDOWN>] [--endpoints-base <URL>]
-```
-
-#### `mycelium_root_hub` — Create a taste-only identity under a hosted hub
+#### `mycelium_root` — Establish or change the site of a domain
 
 ```
-hypha mycelium root [--log <CATEGORY>...] --hub <DOMAIN> [--site-path <PATH>] [--name <NAME>] [--synopsis <TEXT>] [--bio <MARKDOWN>]
+hypha mycelium root [--log <CATEGORY>...] <DOMAIN> [--site-path <PATH>] [--name <NAME>] [--synopsis <TEXT>] [--bio <MARKDOWN>] [--endpoints-base-url <URL>]
+```
+
+#### `mycelium_root_hub` — Make an identity for taste reports on a hub
+
+```
+hypha mycelium root [--log <CATEGORY>...] [--site-path <PATH>] --hub <DOMAIN>
 ```
 
 Arguments across every shape above:
@@ -410,136 +481,146 @@ Arguments across every shape above:
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `DOMAIN` | Domain name |
-| `--hub` | Hosted taste hub |
-| `--site-path` | Custom mycelium site directory |
-| `--name` | Site or author name |
-| `--synopsis` | Brief site description |
-| `--bio` | Site or author bio |
-| `--endpoints-base` | Base URL for endpoints |
+| `DOMAIN` | Domain of the site |
+| `--site-path` | Site directory instead of the one below CMN_HOME |
+| `--name` | Name of the site or author |
+| `--synopsis` | Short description |
+| `--bio` | Longer description |
+| `--endpoints-base-url` | Where the public files will be; https://DOMAIN by default |
+| `--hub` | Hub that hosts the identity |
 
 ### `hypha mycelium serve`
 
-Serve a local mycelium site over HTTP
+Serve a site on this computer only
 
 ```
 hypha mycelium serve [--log <CATEGORY>...] [<DOMAIN>] [--site-path <PATH>] [--port <PORT>]
 ```
-
-Output: protocol events; `--output` json/yaml/plain (default `json`), `--output-to` stdout/stderr (default `stdout`); redirect with `--stdout-file` or `--stderr-file`.
 
 If omitted, `--port` = `8080`.
 
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `DOMAIN` | Domain name |
-| `--site-path` | Custom mycelium site directory |
-| `--port` | TCP port |
+| `DOMAIN` | Domain of the site |
+| `--site-path` | Site directory instead of the one below CMN_HOME |
+| `--port` | TCP port; 0 for any free one |
 
 ### `hypha mycelium spore unyank`
 
-Restore a delisted spore from its retained manifest
+Put a spore whose files are still there back on the list
+
+#### `mycelium_spore_unyank` — Name the spore by id
 
 ```
 hypha mycelium spore unyank [--log <CATEGORY>...] --id <SPORE_ID> [--domain <DOMAIN>] [--site-path <PATH>]
 ```
 
+#### `mycelium_spore_unyank_hash` — Name the spore by hash
+
+```
+hypha mycelium spore unyank [--log <CATEGORY>...] [--domain <DOMAIN>] [--site-path <PATH>] --hash <HASH>
+```
+
+Arguments across every shape above:
+
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `--id` | Spore id to restore |
-| `--domain` | Domain used to locate the site |
-| `--site-path` | Custom mycelium site directory |
+| `--id` | The site's own spore with this id |
+| `--domain` | Domain of the site |
+| `--site-path` | Site directory instead of the one below CMN_HOME |
+| `--hash` | Any spore of the site |
 
 ### `hypha mycelium spore yank`
 
-Delist a spore while retaining published bytes
+Take a spore off the list
+
+#### `mycelium_spore_yank` — Name the spore by id
 
 ```
 hypha mycelium spore yank [--log <CATEGORY>...] --id <SPORE_ID> [--domain <DOMAIN>] [--site-path <PATH>] [--purge]
 ```
 
+#### `mycelium_spore_yank_hash` — Name the spore by hash
+
+```
+hypha mycelium spore yank [--log <CATEGORY>...] [--domain <DOMAIN>] [--site-path <PATH>] [--purge] --hash <HASH>
+```
+
+Arguments across every shape above:
+
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `--id` | Spore id to delist |
-| `--domain` | Domain used to locate the site |
-| `--site-path` | Custom mycelium site directory |
-| `--purge` | Delete the published manifest and archive too |
+| `--id` | The site's own spore with this id |
+| `--domain` | Domain of the site |
+| `--site-path` | Site directory instead of the one below CMN_HOME |
+| `--purge` | Delete the published files too |
+| `--hash` | Any spore of the site |
 
 ### `hypha mycelium status`
 
-Show local site status
-
-#### `mycelium_status_domain` — List sites or show one domain
+Show sites, a site, or one of its spores
 
 ```
-hypha mycelium status [--log <CATEGORY>...] [<DOMAIN>] [--site-path <PATH>]
+hypha mycelium status [--log <CATEGORY>...] [<DOMAIN>] [--site-path <PATH>] [--id <SPORE_ID>]
 ```
-
-#### `mycelium_status_spore` — Resolve one spore id from one domain
-
-```
-hypha mycelium status [--log <CATEGORY>...] <DOMAIN> [--site-path <PATH>] --id <SPORE_ID>
-```
-
-Arguments across every shape above:
 
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `DOMAIN` | Domain name |
-| `--site-path` | Custom mycelium site directory |
-| `--id` | Resolve a spore from the inventory |
+| `DOMAIN` | Domain of the site |
+| `--site-path` | Site directory instead of the one below CMN_HOME |
+| `--id` | Show the site's own spore with this id |
 
 ### `hypha release`
 
-Sign and publish a spore
+Sign a spore and publish it on a site
 
-#### `release_archive` — Release from local source and archive
-
-```
-hypha release [--log <CATEGORY>...] --domain <DOMAIN> [--source <PATH>] [--site-path <PATH>] [--archive <zstd>] [--dry-run]
-```
-
-#### `release_git` — Release with an external git distribution
+#### `release` — Publish from a source directory
 
 ```
-hypha release [--log <CATEGORY>...] --domain <DOMAIN> [--source <PATH>] [--site-path <PATH>] --dist-git <URL> --dist-ref <REF> [--archive <zstd>] [--dry-run]
+hypha release [--log <CATEGORY>...] [--domain <DOMAIN>] [--source <PATH>] [--site-path <PATH>] [--parent <CMN_URL>] [--access <public|restricted>] [--replicable <yes|no>] [--dist <archive|tree>...] [--expanded] [--dry-run]
 ```
 
-#### Shared defaults
+#### `release_git` — Also say where the source repository is
 
-If omitted, `--archive` = `zstd`.
+```
+hypha release [--log <CATEGORY>...] [--domain <DOMAIN>] [--source <PATH>] [--site-path <PATH>] [--parent <CMN_URL>] [--access <public|restricted>] [--replicable <yes|no>] [--dist <archive|tree>...] [--expanded] [--dry-run] --git-url <URL> [--git-ref <REF>]
+```
 
 Arguments across every shape above:
 
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `--domain` | Target publisher domain |
-| `--source` | Spore source directory |
-| `--site-path` | Custom mycelium site directory |
-| `--dist-git` | External git repository |
-| `--dist-ref` | Tag, branch, or commit |
-| `--archive` | Generated archive format |
-| `--dry-run` | Compute the URI without writing |
+| `--domain` | Domain to publish on |
+| `--source` | Directory of the spore instead of this one |
+| `--site-path` | Site directory instead of the one below CMN_HOME |
+| `--parent` | Spore this one continues, instead of the previous release |
+| `--access` | Who may fetch it; as in the previous release, or public |
+| `--replicable` | Whether others may host it; as in the previous release, or yes if public |
+| `--dist` | Way to fetch it, best first; as in the previous release, or archive |
+| `--expanded` | Also publish the files under their own names |
+| `--dry-run` | Show the URI without writing |
+| `--git-url` | Source repository, for people; never fetched |
+| `--git-ref` | Tag, branch, or commit in it |
 
 ### `hypha replicate`
 
-Copy spores to another domain without changing hashes
+Host spores of other domains under the same hash
 
-#### `replicate_explicit` — Replicate the listed URIs
-
-```
-hypha replicate [--log <CATEGORY>...] <CMN_URL>... --domain <DOMAIN> [--site-path <PATH>]
-```
-
-#### `replicate_refs` — Replicate every declared non-self bond
+#### `replicate` — Host the spores named
 
 ```
-hypha replicate [--log <CATEGORY>...] --refs --domain <DOMAIN> [--site-path <PATH>]
+hypha replicate [--log <CATEGORY>...] <CMN_URL>... [--domain <DOMAIN>] [--site-path <PATH>]
+```
+
+#### `replicate_refs` — Host every spore this one bonds to
+
+```
+hypha replicate [--log <CATEGORY>...] [--domain <DOMAIN>] [--site-path <PATH>] --refs
 ```
 
 Arguments across every shape above:
@@ -547,17 +628,17 @@ Arguments across every shape above:
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `CMN_URL` | One or more spore URIs |
-| `--refs` | Replicate every non-self bond |
-| `--domain` | Target publisher domain |
-| `--site-path` | Custom mycelium site directory |
+| `CMN_URL` | Spores to host |
+| `--domain` | Domain that will host them |
+| `--site-path` | Site directory instead of the one below CMN_HOME |
+| `--refs` | Take the spores from spore.core.json |
 
 ### `hypha search`
 
 Search spores through a Synapse
 
 ```
-hypha search [--log <CATEGORY>...] <QUERY> [--synapse <DOMAIN_OR_URL>] [--synapse-token-secret <TOKEN>] [--domain <DOMAIN>] [--license <SPDX>] [--bonds <RELATION:URI>] [--limit <COUNT>]
+hypha search [--log <CATEGORY>...] <QUERY> [--domain <DOMAIN>] [--license <SPDX>] [--bond-relation <RELATION> (--bond-uri <CMN_URL>)]... [--limit <COUNT>] [--synapse <DOMAIN_OR_URL>] [--synapse-token-secret-env <VAR>|--synapse-token-secret-file <PATH>]
 ```
 
 If omitted, `--limit` = `20`.
@@ -566,16 +647,18 @@ If omitted, `--limit` = `20`.
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
 | `QUERY` | Search text |
-| `--synapse` | Synapse domain or URL |
-| `--synapse-token-secret` | Authentication token overriding the configured Synapse token |
-| `--domain` | Filter by publisher domain |
-| `--license` | Filter by license |
-| `--bonds` | Comma-separated bond filters |
-| `--limit` | Maximum number of results |
+| `--domain` | Only spores of this domain |
+| `--license` | Only spores with this license |
+| `--bond-relation` | Only spores with this bond; its target follows as --bond-uri |
+| `--bond-uri` | Target of the relation before it |
+| `--limit` | Most results |
+| `--synapse` | Synapse node to use |
+| `--synapse-token-secret-env` | Token for the Synapse, instead of SYNAPSE_TOKEN_SECRET or the stored one, from an environment variable |
+| `--synapse-token-secret-file` | Token for the Synapse, instead of SYNAPSE_TOKEN_SECRET or the stored one, from a file, or - for stdin |
 
 ### `hypha sense`
 
-Resolve a CMN URI and show its metadata
+Resolve a CMN URI and show the verified documents
 
 ```
 hypha sense [--log <CATEGORY>...] <CMN_URL> [--id <SPORE_ID>]
@@ -584,8 +667,8 @@ hypha sense [--log <CATEGORY>...] <CMN_URL> [--id <SPORE_ID>]
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `CMN_URL` | CMN URI to resolve |
-| `--id` | Resolve the latest spore with this id |
+| `CMN_URL` | URI of a domain, spore, mycelium, or taste report |
+| `--id` | Show the spore that the domain lists under this id |
 
 ### `hypha skill install`
 
@@ -669,24 +752,23 @@ Arguments across every shape above:
 
 ### `hypha spawn`
 
-Create a working copy of a spore
+Make a working copy of a spore
 
 ```
-hypha spawn [--log <CATEGORY>...] <CMN_URL> [<DIRECTORY>] [--vcs <git|none>] [--dist <archive|git>] [--bond]
+hypha spawn [--log <CATEGORY>...] <CMN_URL> [<DIRECTORY>] [--git] [--bond]
 ```
 
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `CMN_URL` | Spore URI to copy |
+| `CMN_URL` | Spore to copy |
 | `DIRECTORY` | Target directory |
-| `--vcs` | Version-control initialization |
-| `--dist` | Preferred distribution source |
-| `--bond` | Fetch the spore's bonds after spawning |
+| `--git` | Start a git repository in it |
+| `--bond` | Fetch the spore's bonds too |
 
 ### `hypha synapse add`
 
-Add a Synapse node
+Add a node
 
 ```
 hypha synapse add [--log <CATEGORY>...] <URL>
@@ -695,53 +777,69 @@ hypha synapse add [--log <CATEGORY>...] <URL>
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `URL` | Synapse URL |
+| `URL` | URL of the node |
 
 ### `hypha synapse config`
 
-Configure credentials for one Synapse
+Store or remove the token of a node
+
+#### `synapse_config` — Store a token
 
 ```
-hypha synapse config [--log <CATEGORY>...] <DOMAIN> [--token-secret <TOKEN>]
+hypha synapse config [--log <CATEGORY>...] <DOMAIN> (--token-secret-env <VAR>|--token-secret-file <PATH>|--token-secret-prompt)
 ```
+
+#### `synapse_config_clear` — Remove the stored token
+
+```
+hypha synapse config [--log <CATEGORY>...] <DOMAIN> --clear-token
+```
+
+Arguments across every shape above:
 
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `DOMAIN` | Synapse domain |
-| `--token-secret` | Token, or an empty string to clear |
+| `DOMAIN` | Domain of the node |
+| `--token-secret-env` | Bearer token, from an environment variable |
+| `--token-secret-file` | Bearer token, from a file, or - for stdin |
+| `--token-secret-prompt` | Bearer token, asked for on the terminal without echo |
+| `--clear-token` | Remove the stored token |
 
 ### `hypha synapse discover`
 
-Discover Synapse instances
+Find other Synapse nodes
 
 ```
-hypha synapse discover [--log <CATEGORY>...] [--synapse <DOMAIN_OR_URL>] [--synapse-token-secret <TOKEN>]
+hypha synapse discover [--log <CATEGORY>...] [--strain <CMN_URL>] [--synapse <DOMAIN_OR_URL>] [--synapse-token-secret-env <VAR>|--synapse-token-secret-file <PATH>]
 ```
 
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `--synapse` | Synapse domain or URL |
-| `--synapse-token-secret` | Authentication token overriding the configured Synapse token |
+| `--strain` | Strain that nodes follow, instead of the one cmn.dev lists |
+| `--synapse` | Synapse node to use |
+| `--synapse-token-secret-env` | Token for the Synapse, instead of SYNAPSE_TOKEN_SECRET or the stored one, from an environment variable |
+| `--synapse-token-secret-file` | Token for the Synapse, instead of SYNAPSE_TOKEN_SECRET or the stored one, from a file, or - for stdin |
 
 ### `hypha synapse health`
 
-Check one Synapse instance
+Ask a node what it is and offers
 
 ```
-hypha synapse health [--log <CATEGORY>...] [<DOMAIN_OR_URL>] [--synapse-token-secret <TOKEN>]
+hypha synapse health [--log <CATEGORY>...] [--synapse <DOMAIN_OR_URL>] [--synapse-token-secret-env <VAR>|--synapse-token-secret-file <PATH>]
 ```
 
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `DOMAIN_OR_URL` | Synapse domain or URL |
-| `--synapse-token-secret` | Authentication token overriding the configured Synapse token |
+| `--synapse` | Synapse node to use |
+| `--synapse-token-secret-env` | Token for the Synapse, instead of SYNAPSE_TOKEN_SECRET or the stored one, from an environment variable |
+| `--synapse-token-secret-file` | Token for the Synapse, instead of SYNAPSE_TOKEN_SECRET or the stored one, from a file, or - for stdin |
 
 ### `hypha synapse list`
 
-List configured Synapse nodes
+List configured nodes
 
 ```
 hypha synapse list [--log <CATEGORY>...]
@@ -753,7 +851,7 @@ hypha synapse list [--log <CATEGORY>...]
 
 ### `hypha synapse remove`
 
-Remove a Synapse node
+Remove a node
 
 ```
 hypha synapse remove [--log <CATEGORY>...] <DOMAIN>
@@ -762,11 +860,11 @@ hypha synapse remove [--log <CATEGORY>...] <DOMAIN>
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `DOMAIN` | Synapse domain |
+| `DOMAIN` | Domain of the node |
 
 ### `hypha synapse use`
 
-Select the default Synapse node
+Make a node the default
 
 ```
 hypha synapse use [--log <CATEGORY>...] <DOMAIN>
@@ -775,25 +873,63 @@ hypha synapse use [--log <CATEGORY>...] <DOMAIN>
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `DOMAIN` | Synapse domain |
+| `DOMAIN` | Domain of the node |
 
 ### `hypha taste`
 
-Download a spore for review or record a verdict
+Fetch a spore for review, or record a verdict
+
+#### `taste_review` — Fetch for review
 
 ```
-hypha taste [--log <CATEGORY>...] <CMN_URL> [--verdict <sweet|fresh|safe|rotten|toxic>] [--notes <TEXT>] [--synapse <DOMAIN_OR_URL>] [--synapse-token-secret <TOKEN>] [--domain <DOMAIN>]
+hypha taste [--log <CATEGORY>...] <CMN_URL> [--path <PATTERN>...] [--max-file-size-bytes <BYTES>] [--synapse <DOMAIN_OR_URL>] [--synapse-token-secret-env <VAR>|--synapse-token-secret-file <PATH>]
+```
+
+#### `taste_record` — Record a verdict
+
+```
+hypha taste [--log <CATEGORY>...] <CMN_URL> [--synapse <DOMAIN_OR_URL>] [--synapse-token-secret-env <VAR>|--synapse-token-secret-file <PATH>] --verdict <sweet|fresh|safe|rotten|toxic> [--notes <TEXT>...] [--domain <DOMAIN>]
+```
+
+Arguments across every shape above:
+
+| Argument | Meaning |
+|---|---|
+| `--log` | Diagnostic category to emit; repeat or use comma-separated values |
+| `CMN_URL` | URI of a spore, mycelium, or domain |
+| `--path` | Fetch only matching files; written like a line of .gitignore |
+| `--max-file-size-bytes` | Fetch only files up to this size |
+| `--synapse` | Synapse node to use |
+| `--synapse-token-secret-env` | Token for the Synapse, instead of SYNAPSE_TOKEN_SECRET or the stored one, from an environment variable |
+| `--synapse-token-secret-file` | Token for the Synapse, instead of SYNAPSE_TOKEN_SECRET or the stored one, from a file, or - for stdin |
+| `--verdict` | Verdict to record |
+| `--notes` | Finding behind the verdict; repeat for more |
+| `--domain` | Domain to sign a public report as |
+
+### `hypha trust forget`
+
+Trust the next state of a domain as if it were new; ask its owner first
+
+```
+hypha trust forget [--log <CATEGORY>...] <DOMAIN>
 ```
 
 | Argument | Meaning |
 |---|---|
 | `--log` | Diagnostic category to emit; repeat or use comma-separated values |
-| `CMN_URL` | CMN URI to evaluate |
-| `--verdict` | Verdict to record |
-| `--notes` | Notes accompanying the verdict |
-| `--synapse` | Synapse domain or URL |
-| `--synapse-token-secret` | Authentication token overriding the configured Synapse token |
-| `--domain` | Domain used to sign a taste report |
+| `DOMAIN` | Domain to forget |
+
+### `hypha trust list`
+
+List known domains and their keys
+
+```
+hypha trust list [--log <CATEGORY>...]
+```
+
+| Argument | Meaning |
+|---|---|
+| `--log` | Diagnostic category to emit; repeat or use comma-separated values |
 
 ## Exit codes
 
@@ -802,16 +938,16 @@ hypha taste [--log <CATEGORY>...] <CMN_URL> [--verdict <sweet|fresh|safe|rotten|
 | 0 | The command ran and succeeded. |
 | 1 | The command ran and failed. The event carries a domain `error.code`. |
 | 2 | The invocation was rejected before anything ran. `error.code` is one of the `cli_*` codes below. |
-| 4 | Output could not be written (`output_write_failed`); a closed reader is success. |
+| 4 | Output could not be written (`output_write_failed`); a reader that stops reading the output is success. |
 
 The split is the useful one for a caller: exit 2 means the call was never made, so retrying it unchanged cannot help, while exit 1 means it was.
 
 ## CLI errors
 
-Every structural failure emits one strict JSON `kind:"error"` event on stderr, leaves stdout empty, and exits 2. The `code` names the failure — `cli_unknown_argument` for an unknown spelling, `cli_unregistered_combination` for registered arguments in a mixture that is not, and one each for `cli_unknown_command`, `cli_missing_argument_value`, `cli_invalid_argument_value`, `cli_duplicate_argument`, `cli_unexpected_positional`, and `cli_invalid_utf8`. `message` identifies a safe argument spelling or the failure category and `hint` gives the command to run next; neither ever quotes a raw value, including secrets. These are decided before any config, secret source, filesystem, network, or domain I/O.
+Every structural failure emits one strict JSON `kind:"error"` event on stderr, leaves stdout empty, and exits 2. The `code` names the failure — `cli_unknown_argument` for an unknown spelling, `cli_unregistered_combination` for registered arguments in a mixture that is not, and one each for `cli_unknown_command`, `cli_missing_argument_value`, `cli_invalid_argument_value`, `cli_duplicate_argument`, `cli_unexpected_positional`, and `cli_invalid_utf8`. `message` identifies a safe argument spelling or the failure category and `hint` gives the command to run next; neither ever quotes a raw value, including secrets. `argument_position` is the word at fault, counted from 1 after the program name, where a single word is. These are decided before any config, secret source, filesystem, network, or domain I/O.
 
-`cli_invocation_invalid` (exit 1) describes the tool itself rather than the call: the program misread its own resolved invocation — an unknown action id, or an argument id the selected combination cannot produce. It is a defect to report, not an input to correct; retrying the same command cannot help. `output_setup_failed` (exit 1) means an output sink (`--stdout-file`, `--stderr-file`, stream redirection) could not be established; the message names the flag and path, which is usually a missing directory or a permission to fix.
+`cli_invocation_invalid` (exit 1) describes the tool itself rather than the call: the program misread its own resolved invocation — an unknown action id, or an argument id the selected combination cannot produce. It is a defect to report, not an input to correct; retrying the same command cannot help. A file for `--stdout-file` or `--stderr-file` that cannot be opened is a file error (exit 1), usually `file_io_failed` with a `reason` such as `not_found` or `permission_denied`: `file` is the path and `argument_id` says which option named it. `output_setup_failed` (exit 1) means the streams could not be redirected for any other reason, such as a platform that does not support it.
 
 A tool may also exit 2 with a code of its own for a usage error its argument grammar cannot express — two arguments that are each valid but cannot be combined, or a value whose meaning depends on the target. Such a call is likewise refused before anything is changed.
 
-Domain failures (exit 1) carry their own stable `error.code` instead, drawn from whatever this tool defines rather than from the `cli_*` set. Error events are routinely logged, so a message never quotes a value that came from an argument able to carry a credential — a header, a cookie, a token, a password, a proxy URL, an environment value, a form field. Such an error names the argument and the shape that was wrong, and stops there. A value that cannot be a secret — a path, a dot-path, a session name — is quoted, because an error that cannot say which one it means is not worth logging either.
+Domain failures (exit 1) carry their own stable `error.code` instead, drawn from whatever this tool defines rather than from the `cli_*` set. Error events are routinely logged, so a message never quotes a value that came from an argument able to carry a credential — a header, a cookie, a token, a password, a proxy URL, an environment value, a form field. Such an error names the argument and the shape that was wrong, and stops there. A value that cannot be a secret — a file path, a JSON Pointer, a field name — is quoted, because an error that cannot say which one it means is not worth logging either.

@@ -33,65 +33,8 @@ impl EventSink for NoopSink {
     fn emit(&self, _: HyphaEvent) {}
 }
 
-/// Structured error returned by hypha library functions.
-///
-/// The `code` field is a machine-readable identifier (e.g. `"invalid_uri"`,
-/// `"dns_failed"`).  The `message` is human-readable detail.
-/// The optional `hint` provides actionable remediation advice.
-#[derive(Debug, Clone)]
-pub struct HyphaError {
-    pub code: String,
-    pub message: String,
-    pub hint: Option<String>,
-}
-
-impl HyphaError {
-    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
-        Self {
-            code: code.into(),
-            message: message.into(),
-            hint: None,
-        }
-    }
-
-    pub fn with_hint(
-        code: impl Into<String>,
-        message: impl Into<String>,
-        hint: impl Into<String>,
-    ) -> Self {
-        Self {
-            code: code.into(),
-            message: message.into(),
-            hint: Some(hint.into()),
-        }
-    }
-}
-
-impl std::fmt::Display for HyphaError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: {}", self.code, self.message)
-    }
-}
-
-impl std::error::Error for HyphaError {}
-
-impl From<String> for HyphaError {
-    fn from(msg: String) -> Self {
-        Self {
-            code: "error".to_string(),
-            message: msg,
-            hint: None,
-        }
-    }
-}
-
-impl From<&str> for HyphaError {
-    fn from(msg: &str) -> Self {
-        Self::from(msg.to_string())
-    }
-}
-
-/// Emits events as afdata JSON to stdout — used by library callers.
+/// Emits events as afdata JSON to the process streams — used by library callers.
+/// Progress and log events go to stderr.
 pub struct AfDataSink;
 
 struct AfDataSinkMessage {
@@ -105,11 +48,11 @@ fn afdata_sink_sender() -> &'static std::sync::mpsc::Sender<AfDataSinkMessage> {
     SENDER.get_or_init(|| {
         let (sender, receiver) = std::sync::mpsc::channel::<AfDataSinkMessage>();
         std::thread::spawn(move || {
-            let mut emitter = agent_first_data::CliEmitter::stream(
-                std::io::stdout(),
+            let mut emitter = agent_first_data::cli::CliEmitter::from_output_to(
+                agent_first_data::cli::OutputTo::Split,
                 agent_first_data::OutputFormat::Json,
             )
-            .with_strict_protocol();
+            .with_redactor(crate::api::redactor());
             while let Ok(message) = receiver.recv() {
                 let _ = emitter.emit(message.event);
                 let _ = message.reply.send(());
@@ -141,7 +84,7 @@ impl EventSink for AfDataSink {
                     agent_first_data::json_progress(serde_json::json!({
                         "current": current,
                         "total": total,
-                        "message": crate::api::redact_urls_in_text(&message),
+                        "message": agent_first_data::redact_urls_in_text(&message),
                     }))
                     .build(),
                 );
@@ -163,7 +106,7 @@ impl EventSink for AfDataSink {
                 emit(
                     agent_first_data::json_log(serde_json::json!({
                         "level": "info",
-                        "message": crate::api::redact_urls_in_text(&message),
+                        "message": agent_first_data::redact_urls_in_text(&message),
                     }))
                     .build(),
                 );
@@ -173,7 +116,7 @@ impl EventSink for AfDataSink {
                     agent_first_data::json_log(serde_json::json!({
                         "level": "warn",
                         "event": "warn",
-                        "message": crate::api::redact_urls_in_text(&message),
+                        "message": agent_first_data::redact_urls_in_text(&message),
                     }))
                     .build(),
                 );

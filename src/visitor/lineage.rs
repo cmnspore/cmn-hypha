@@ -1,133 +1,58 @@
-use super::*;
+use agent_first_data::secret::SecretString;
+use serde_json::{Value, json};
+use substrate::{BondDirection, BondRelation, CmnUri, CmnUriKind};
 
-/// Trace the spawn/inspiration chain (outbound lineage) of a spore.
-pub async fn lineage_out(
-    uri_str: &str,
-    synapse_arg: Option<&str>,
-    synapse_token_secret: Option<&str>,
-    max_depth: u32,
-    _sink: &dyn crate::EventSink,
-) -> Result<crate::output::BondsOutput, crate::HyphaError> {
-    lineage_direction(
-        uri_str,
-        "outbound",
-        synapse_arg,
-        synapse_token_secret,
-        max_depth,
-        _sink,
-    )
-    .await
+use crate::error::Result;
+use crate::session::Session;
+
+pub struct Lineage<'a> {
+    pub uri: &'a str,
+    pub direction: BondDirection,
+    /// Follow only these relations. Empty means where spores come from.
+    pub relations: Vec<BondRelation>,
+    pub max_depth: u32,
+    pub synapse: Option<&'a str>,
+    pub synapse_token: Option<SecretString>,
 }
 
-/// Find descendants (inbound lineage / forks/evolutions) of a spore.
-pub async fn lineage_in(
-    uri_str: &str,
-    synapse_arg: Option<&str>,
-    synapse_token_secret: Option<&str>,
-    max_depth: u32,
-    _sink: &dyn crate::EventSink,
-) -> Result<crate::output::BondsOutput, crate::HyphaError> {
-    lineage_direction(
-        uri_str,
-        "inbound",
-        synapse_arg,
-        synapse_token_secret,
-        max_depth,
-        _sink,
-    )
-    .await
+/// Relations that say where content comes from.
+pub(super) fn origins() -> Vec<BondRelation> {
+    vec![BondRelation::SpawnedFrom, BondRelation::AbsorbedFrom]
 }
 
-/// Shared implementation for lineage in/out.
-async fn lineage_direction(
-    uri_str: &str,
-    direction: &str,
-    synapse_arg: Option<&str>,
-    synapse_token_secret: Option<&str>,
-    max_depth: u32,
-    _sink: &dyn crate::EventSink,
-) -> Result<crate::output::BondsOutput, crate::HyphaError> {
-    let resolved = crate::config::resolve_synapse(synapse_arg, synapse_token_secret)
-        .map_err(|e| crate::HyphaError::new("synapse_error", e.to_string()))?;
-
-    let uri = CmnUri::parse(uri_str).map_err(|e| crate::HyphaError::new("invalid_uri", e))?;
-
-    let hash = uri
-        .hash
-        .as_deref()
-        .ok_or_else(|| crate::HyphaError::new("invalid_uri", "spore URI must include a hash"))?;
-
-    let client = substrate::client::http_client(30)
-        .map_err(|e| crate::HyphaError::new("synapse_error", format!("HTTP client error: {e}")))?;
-
-    let bonds = substrate::client::fetch_lineage(
-        &client,
-        &resolved.synapse_url,
-        hash,
-        direction,
-        max_depth,
-        fetch_opts(resolved.token_secret.as_deref())?,
-    )
-    .await
-    .map_err(|e| crate::HyphaError::new("synapse_error", e.to_string()))?;
-
-    let bonds_val = &bonds.result.bonds;
-    let depth_reached = bonds
-        .trace
-        .as_ref()
-        .map(|t| t.max_depth_reached)
-        .unwrap_or(false);
-
-    let bond_values = bonds_val
+/// Ask a Synapse for the graph around a spore. The answer is a claim of the index; use
+/// `sense` to verify a spore in it.
+pub async fn lineage(session: &Session<'_>, request: Lineage<'_>) -> Result<Value> {
+    let uri = CmnUri::parse(request.uri)?;
+    let hash = uri.require(CmnUriKind::Spore)?;
+    let relations = if request.relations.is_empty() {
+        origins()
+    } else {
+        request.relations
+    };
+    let (synapse, synapse_url) = session.synapse(request.synapse, request.synapse_token)?;
+    let found = synapse
+        .bonds(hash, request.direction, &relations, request.max_depth)
+        .await?;
+    let edges: Vec<Value> = found
+        .edges
         .iter()
-        .map(|bond| crate::output::LineageNode {
-            cmn_url: bond.uri.clone(),
-            domain: bond.domain.clone(),
-            name: bond.name.clone(),
-            synopsis: bond.synopsis.clone(),
-            license: bond.license.clone(),
-            intent: bond.intent.clone(),
-            relation: bond.relation.clone(),
+        .map(|edge| {
+            json!({
+                "from": edge.from,
+                "relation": edge.relation,
+                "to": edge.to,
+                "depth": edge.depth,
+            })
         })
         .collect();
-
-    Ok(crate::output::BondsOutput {
-        cmn_url: uri_str.to_string(),
-        hash: hash.to_string(),
-        synapse_url: resolved.synapse_url,
-        direction: direction.to_string(),
-        max_depth: bonds.result.query.max_depth,
-        max_depth_reached: depth_reached,
-        bond_count: bonds_val.len(),
-        bonds: bond_values,
-    })
-}
-
-pub async fn handle_lineage(
-    out: &Output,
-    uri_str: &str,
-    direction: Option<&str>,
-    synapse_arg: Option<&str>,
-    synapse_token_secret: Option<&str>,
-    max_depth: u32,
-) -> ExitCode {
-    let sink = crate::api::OutSink(out);
-    let dir = if direction == Some("out") {
-        "outbound"
-    } else {
-        "inbound"
-    };
-    match lineage_direction(
-        uri_str,
-        dir,
-        synapse_arg,
-        synapse_token_secret,
-        max_depth,
-        &sink,
-    )
-    .await
-    {
-        Ok(output) => out.ok(output),
-        Err(e) => out.error_hypha(&e),
-    }
+    Ok(json!({
+        "cmn_url": uri,
+        "synapse_url": synapse_url,
+        "relations": relations,
+        "max_depth": request.max_depth,
+        "truncated": found.truncated,
+        "edges": edges,
+        "spores": super::search::described(&found.spores),
+    }))
 }

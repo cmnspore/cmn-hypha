@@ -1,263 +1,187 @@
+//! Reading and changing `config.toml` without disturbing the rest of the file.
+
 use std::path::{Path, PathBuf};
 
 use agent_first_data::document::{
-    CreateOptions, Document, DocumentError, DocumentFile, Format, Value,
+    CreateOptions, Document, DocumentError, DocumentFile, Format, OpenOptions, Value,
 };
 
 use super::HyphaConfig;
+use crate::error::{ErrorCode, HyphaError, Result};
+use crate::files::PRIVATE_FILE_MODE;
 
 const CONFIG_MAX_BYTES: u64 = 1024 * 1024;
 
-const CONFIG_KEYS: &[&str] = &[
-    "cache.path",
-    "cache.cmn_ttl_s",
-    "cache.key_trust_ttl_s",
-    "cache.key_trust_refresh_mode",
-    "cache.key_trust_synapse_witness_mode",
-    "cache.spore_max_download_bytes",
-    "cache.spore_max_extract_bytes",
-    "cache.spore_max_extract_files",
-    "cache.spore_max_extract_file_bytes",
-    "cache.spore_reject_path_components",
-    "cache.clock_skew_tolerance_s",
-    "cache.require_domain_first_key",
-    "defaults.synapse_domain",
-    "defaults.domain",
-    "defaults.taste.synapse_domain",
-    "defaults.taste.domain",
+/// How the text of a value on the command line is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ValueKind {
+    Text,
+    Count,
+    Flag,
+    TextList,
+}
+
+/// Every key there is.
+pub(super) const KEYS: &[(&str, ValueKind)] = &[
+    ("defaults.domain", ValueKind::Text),
+    ("defaults.synapse_domain", ValueKind::Text),
+    ("defaults.taste.domain", ValueKind::Text),
+    ("defaults.taste.synapse_domain", ValueKind::Text),
+    ("cache.path", ValueKind::Text),
+    ("cache.cmn_ttl_s", ValueKind::Count),
+    ("cache.key_trust_ttl_s", ValueKind::Count),
+    ("cache.key_trust_refresh_mode", ValueKind::Text),
+    ("cache.key_trust_synapse_witness_mode", ValueKind::Text),
+    ("cache.require_domain_first_key", ValueKind::Flag),
+    ("cache.spore_max_content_bytes", ValueKind::Count),
+    ("cache.spore_max_files", ValueKind::Count),
+    ("cache.spore_reject_path_components", ValueKind::TextList),
+    ("cache.clock_skew_tolerance_s", ValueKind::Count),
+    ("network.proxy_url", ValueKind::Text),
+    ("network.onion_proxy_url", ValueKind::Text),
+    ("network.i2p_proxy_url", ValueKind::Text),
 ];
 
+pub(super) fn kind_of(key: &str) -> Result<ValueKind> {
+    KEYS.iter()
+        .find(|(name, _)| *name == key)
+        .map(|(_, kind)| *kind)
+        .ok_or_else(|| {
+            let known: Vec<&str> = KEYS.iter().map(|(name, _)| *name).collect();
+            HyphaError::with_hint(
+                ErrorCode::ConfigKeyUnknown,
+                format!("unknown configuration key {key:?}"),
+                format!("keys: {}", known.join(", ")),
+            )
+        })
+}
+
 impl HyphaConfig {
-    pub fn load() -> Result<Self, crate::sink::HyphaError> {
-        use crate::sink::HyphaError;
-
-        let path = config_path();
-        match std::fs::symlink_metadata(&path) {
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Self::default());
-            }
-            Err(error) => {
-                return Err(HyphaError::with_hint(
-                    "config_read_failed",
-                    format!("Failed to inspect {}: {}", path.display(), error),
-                    "fix the file permissions and retry",
-                ));
-            }
-        }
-
-        let doc = DocumentFile::open_capped(&path, Some(Format::Toml), CONFIG_MAX_BYTES)
-            .map_err(|error| config_load_error(&path, &error))?;
-        agent_first_data::document::from_value(doc.value(), "")
-            .map_err(|error| config_load_error(&path, &error))
+    pub fn load() -> Result<Self> {
+        Self::load_with_unknown_keys().map(|(config, _)| config)
     }
 
-    pub fn save(&self) -> Result<(), crate::sink::HyphaError> {
-        use crate::sink::HyphaError;
-
+    /// The configuration, and the keys in the file that mean nothing to this version.
+    pub fn load_with_unknown_keys() -> Result<(Self, Vec<String>)> {
         let path = config_path();
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                HyphaError::new(
-                    "config_save_failed",
-                    format!("Failed to create config directory: {}", e),
+        if !path.exists() {
+            return Ok((Self::default(), Vec::new()));
+        }
+        let file = DocumentFile::open(&path, open_options()).map_err(|e| load_error(&path, &e))?;
+        let value: serde_json::Value = agent_first_data::document::from_value(file.value(), "")
+            .map_err(|e| load_error(&path, &e))?;
+        let mut unknown = Vec::new();
+        collect_unknown(&value, "", &mut unknown);
+        unknown.sort();
+        let config = serde_json::from_value(value).map_err(|e| {
+            HyphaError::new(ErrorCode::ConfigInvalid, format!("{}: {e}", path.display()))
+        })?;
+        Ok((config, unknown))
+    }
+
+    /// Set (`Some`) or remove (`None`) keys, and return the resulting configuration.
+    pub fn update(changes: &[(&str, Option<Value>)]) -> Result<Self> {
+        let dir = hypha_dir();
+        crate::files::with_dir_lock(&dir, || {
+            let path = config_path();
+            if !path.exists() {
+                let empty = Document::parse("", Format::Toml)
+                    .map_err(|e| save_error(&path, "prepare", &e))?;
+                DocumentFile::create_atomic(
+                    &path,
+                    empty,
+                    CreateOptions::new().unix_mode(PRIVATE_FILE_MODE),
                 )
-            })?;
-        }
-
-        let desired_source = toml::to_string_pretty(self).map_err(|e| {
-            HyphaError::new(
-                "config_save_failed",
-                format!("Failed to serialize config: {}", e),
-            )
-        })?;
-        let desired = Document::parse(&desired_source, Format::Toml).map_err(|error| {
-            config_document_error("config_save_failed", &path, "prepare configuration", &error)
-        })?;
-        let default_source = toml::to_string_pretty(&Self::default()).map_err(|error| {
-            HyphaError::new(
-                "config_save_failed",
-                format!("Failed to serialize default config: {error}"),
-            )
-        })?;
-        let defaults = Document::parse(&default_source, Format::Toml).map_err(|error| {
-            config_document_error(
-                "config_save_failed",
-                &path,
-                "prepare default configuration",
-                &error,
-            )
-        })?;
-
-        match std::fs::symlink_metadata(&path) {
-            Ok(_) => save_existing_config(&path, &desired, &defaults),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let options = CreateOptions::new().unix_mode(0o600);
-                DocumentFile::create_atomic(&path, desired, options)
-                    .map(|_| ())
-                    .map_err(|error| {
-                        config_document_error(
-                            "config_save_failed",
-                            &path,
-                            "create configuration",
-                            &error,
-                        )
-                    })
+                .map_err(|e| save_error(&path, "create", &e))?;
             }
-            Err(error) => Err(HyphaError::with_hint(
-                "config_save_failed",
-                format!("Failed to inspect {}: {}", path.display(), error),
-                "fix the file permissions and retry",
-            )),
+            let mut file =
+                DocumentFile::open(&path, open_options()).map_err(|e| load_error(&path, &e))?;
+            for (key, value) in changes {
+                let pointer = pointer(key);
+                match value {
+                    Some(value) => file
+                        .set(&pointer, value.clone())
+                        .map(|_| ())
+                        .map_err(|e| save_error(&path, "change", &e))?,
+                    None => match file.value_at(&pointer) {
+                        Ok(_) => file
+                            .unset(&pointer)
+                            .map(|_| ())
+                            .map_err(|e| save_error(&path, "change", &e))?,
+                        Err(e) if e.is_address_miss() => {}
+                        Err(e) => return Err(save_error(&path, "change", &e)),
+                    },
+                }
+            }
+            let config = file
+                .decode::<Self>()
+                .map_err(|e| HyphaError::new(ErrorCode::ConfigValueInvalid, format!("{e}")))?;
+            file.save().map_err(|e| save_error(&path, "write", &e))?;
+            Ok(config)
+        })
+    }
+}
+
+fn collect_unknown(value: &serde_json::Value, prefix: &str, unknown: &mut Vec<String>) {
+    let Some(members) = value.as_object() else {
+        return;
+    };
+    for (name, member) in members {
+        let key = if prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{prefix}.{name}")
+        };
+        if KEYS.iter().any(|(known, _)| *known == key) {
+            continue;
+        }
+        let is_section = KEYS
+            .iter()
+            .any(|(known, _)| known.starts_with(&format!("{key}.")));
+        if is_section {
+            collect_unknown(member, &key, unknown);
+        } else {
+            unknown.push(key);
         }
     }
 }
 
-fn save_existing_config(
-    path: &Path,
-    desired: &Document,
-    defaults: &Document,
-) -> Result<(), crate::sink::HyphaError> {
-    let mut current = DocumentFile::open_capped(path, Some(Format::Toml), CONFIG_MAX_BYTES)
-        .map_err(|error| config_load_error(path, &error))?;
-    let mut changed = false;
-
-    for key in CONFIG_KEYS {
-        let desired_value = optional_value(desired, key).map_err(|error| {
-            config_document_error(
-                "config_save_failed",
-                path,
-                "read prepared configuration",
-                &error,
-            )
-        })?;
-        let default_value = optional_value(defaults, key).map_err(|error| {
-            config_document_error(
-                "config_save_failed",
-                path,
-                "read default configuration",
-                &error,
-            )
-        })?;
-        let current_value = optional_value(&current, key).map_err(|error| {
-            config_document_error(
-                "config_save_failed",
-                path,
-                "read existing configuration",
-                &error,
-            )
-        })?;
-
-        match (desired_value, current_value) {
-            (Some(desired_value), Some(current_value)) if desired_value == current_value => {}
-            (Some(desired_value), None) if Some(&desired_value) == default_value.as_ref() => {}
-            (Some(desired_value), _) => {
-                current.set(&pointer(key), desired_value).map_err(|error| {
-                    config_document_error(
-                        "config_save_failed",
-                        path,
-                        "stage configuration update",
-                        &error,
-                    )
-                })?;
-                changed = true;
-            }
-            (None, Some(_)) => {
-                current.unset(&pointer(key)).map_err(|error| {
-                    config_document_error(
-                        "config_save_failed",
-                        path,
-                        "stage configuration removal",
-                        &error,
-                    )
-                })?;
-                changed = true;
-            }
-            (None, None) => {}
-        }
-    }
-
-    if !changed {
-        return Ok(());
-    }
-
-    current.decode::<HyphaConfig>().map_err(|error| {
-        config_document_error(
-            "config_save_failed",
-            path,
-            "validate updated configuration",
-            &error,
-        )
-    })?;
-    current.save().map_err(|error| {
-        config_document_error("config_save_failed", path, "commit configuration", &error)
-    })
+fn open_options() -> OpenOptions {
+    OpenOptions::new()
+        .format(Format::Toml)
+        .max_bytes(CONFIG_MAX_BYTES)
 }
 
-/// Convert a dotted config key into the JSON Pointer the document API addresses by.
-fn pointer(key: &str) -> String {
+/// The JSON Pointer of a dotted key.
+pub(super) fn pointer(key: &str) -> String {
     format!("/{}", key.replace('.', "/"))
 }
 
-fn optional_value(doc: &Document, key: &str) -> Result<Option<Value>, DocumentError> {
-    match doc.value_at(&pointer(key)) {
-        Ok(value) => Ok(Some(value)),
-        Err(error) if error.code() == "document_path_not_found" => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
-fn config_load_error(path: &Path, error: &DocumentError) -> crate::sink::HyphaError {
+fn load_error(path: &Path, error: &DocumentError) -> HyphaError {
     let code = match error.code() {
-        "document_parse_failed" | "document_type_mismatch" => "config_parse_failed",
-        _ => "config_read_failed",
+        "document_parse_failed" | "document_type_mismatch" => ErrorCode::ConfigInvalid,
+        _ => ErrorCode::ConfigReadFailed,
     };
-    config_document_error(code, path, "load configuration", error)
-}
-
-fn config_document_error(
-    code: &str,
-    path: &Path,
-    operation: &str,
-    error: &DocumentError,
-) -> crate::sink::HyphaError {
-    crate::sink::HyphaError::with_hint(
+    HyphaError::with_hint(
         code,
-        format!(
-            "Failed to {} at {}: {} ({})",
-            operation,
-            path.display(),
-            error.redacted_message(),
-            error.code()
-        ),
-        "fix the configuration file or its permissions and retry",
+        format!("{}: {error}", path.display()),
+        "correct the file or its permissions",
     )
 }
 
-pub(super) fn write_text_file_atomic(
-    path: &Path,
-    content: &str,
-    mode: u32,
-    error_code: &str,
-    file_label: &str,
-) -> Result<(), crate::sink::HyphaError> {
-    use crate::sink::HyphaError;
-
-    let parent = path.parent().ok_or_else(|| {
-        HyphaError::new(
-            error_code,
-            format!("Failed to determine parent directory for {}", file_label),
-        )
-    })?;
-    crate::cache::fs::atomic_write_file(path, content.as_bytes(), parent, Some(mode))
-        .map_err(|e| HyphaError::new(error_code, format!("Failed to write {}: {}", file_label, e)))
+fn save_error(path: &Path, action: &str, error: &DocumentError) -> HyphaError {
+    HyphaError::with_hint(
+        ErrorCode::ConfigSaveFailed,
+        format!("cannot {action} {}: {error}", path.display()),
+        "correct the file or its permissions",
+    )
 }
 
 pub fn config_path() -> PathBuf {
     hypha_dir().join("config.toml")
 }
 
-/// $CMN_HOME/hypha/
+/// `$CMN_HOME/hypha`
 pub fn hypha_dir() -> PathBuf {
-    crate::site::get_cmn_home().join("hypha")
+    crate::site::cmn_home().join("hypha")
 }

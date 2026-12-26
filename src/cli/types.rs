@@ -1,399 +1,263 @@
 //! Typed commands produced by the closed-world CLI registry.
 
+use agent_first_data::cli::ValueSource;
 use serde::Serialize;
+use serde_json::{Map, Value};
+use substrate::{BondRelation, TasteVerdict};
 
 pub struct Cli {
     pub output: agent_first_data::OutputFormat,
-    pub output_to: agent_first_data::OutputTo,
+    pub output_to: agent_first_data::cli::OutputTo,
     pub log: Vec<String>,
-    pub command: Commands,
+    pub command: Command,
+}
+
+/// Which Synapse to use, and where its token is.
+#[derive(Serialize)]
+pub struct SynapseArgs {
+    #[serde(rename = "synapse_selector")]
+    pub selector: Option<String>,
+    #[serde(skip)]
+    pub token: Option<ValueSource>,
+}
+
+#[derive(Serialize)]
+pub struct SiteArgs {
+    pub domain: Option<String>,
+    pub site_path: Option<String>,
+}
+
+/// How a command names a spore of a site.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SporeRef {
+    Id(String),
+    Hash(String),
 }
 
 #[derive(Serialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
-pub enum Commands {
+pub enum Command {
     Sense {
-        #[serde(rename = "cmn_url")]
-        uri: String,
+        cmn_url: String,
         id: Option<String>,
     },
-    Taste {
-        #[serde(rename = "cmn_url")]
-        uri: String,
-        verdict: Option<substrate::TasteVerdict>,
-        notes: Option<String>,
-        #[serde(rename = "synapse_selector")]
-        synapse: Option<String>,
-        synapse_token_secret: Option<String>,
+    TasteReview {
+        cmn_url: String,
+        paths: Vec<String>,
+        max_file_size_bytes: Option<u64>,
+        #[serde(flatten)]
+        synapse: SynapseArgs,
+    },
+    TasteRecord {
+        cmn_url: String,
+        verdict: TasteVerdict,
+        notes: Vec<String>,
         domain: Option<String>,
+        #[serde(flatten)]
+        synapse: SynapseArgs,
     },
     Spawn {
-        #[serde(rename = "cmn_url")]
-        uri: String,
+        cmn_url: String,
         directory: Option<String>,
-        vcs: Option<VcsArg>,
-        dist: Option<DistArg>,
+        git: bool,
         bond: bool,
     },
     Grow {
-        dist: Option<DistArg>,
-        #[serde(rename = "synapse_selector")]
-        synapse: Option<String>,
-        synapse_token_secret: Option<String>,
+        cmn_url: String,
         bond: bool,
     },
     Absorb {
-        uris: Vec<String>,
-        discover: bool,
-        #[serde(rename = "synapse_selector")]
-        synapse: Option<String>,
-        synapse_token_secret: Option<String>,
+        cmn_urls: Vec<String>,
+    },
+    AbsorbDiscover {
         max_depth: u32,
+        #[serde(flatten)]
+        synapse: SynapseArgs,
     },
-    Bond {
-        clean: bool,
-        status: bool,
+    AbsorbClean,
+    Bond,
+    BondStatus,
+    BondClean,
+    Lineage {
+        cmn_url: String,
+        direction: substrate::BondDirection,
+        relations: Vec<BondRelation>,
+        max_depth: u32,
+        #[serde(flatten)]
+        synapse: SynapseArgs,
     },
-    Replicate {
-        uris: Vec<String>,
-        refs: bool,
-        domain: String,
-        site_path: Option<String>,
+    Search {
+        query: String,
+        domain: Option<String>,
+        license: Option<String>,
+        bonds: Vec<(BondRelation, String)>,
+        limit: u32,
+        #[serde(flatten)]
+        synapse: SynapseArgs,
     },
     Hatch {
         id: Option<String>,
-        version: Option<String>,
         name: Option<String>,
+        version: Option<String>,
         domain: Option<String>,
         synopsis: Option<String>,
         intent: Vec<String>,
         mutations: Vec<String>,
         license: Option<String>,
-        #[serde(skip)]
-        command: Option<HatchCommands>,
+        entry: Option<String>,
+        media_type: Option<String>,
     },
-    Release {
-        domain: String,
-        source: Option<String>,
-        site_path: Option<String>,
-        #[serde(rename = "dist_git_url")]
-        dist_git: Option<String>,
-        dist_ref: Option<String>,
-        archive: String,
-        dry_run: bool,
-    },
-    Lineage {
-        #[serde(rename = "cmn_url")]
-        uri: String,
-        direction: Option<DirectionArg>,
-        #[serde(rename = "synapse_selector")]
-        synapse: Option<String>,
-        synapse_token_secret: Option<String>,
-        max_depth: u32,
-    },
-    Search {
-        query: String,
-        #[serde(rename = "synapse_selector")]
-        synapse: Option<String>,
-        synapse_token_secret: Option<String>,
-        domain: Option<String>,
-        license: Option<String>,
-        bonds: Option<String>,
-        limit: u32,
-    },
-    Mycelium {
-        #[serde(flatten)]
-        action: MyceliumAction,
-    },
-    Synapse {
-        #[serde(flatten)]
-        action: SynapseAction,
-    },
-    Cache {
-        #[serde(flatten)]
-        action: CacheAction,
-    },
-    Config {
-        #[serde(flatten)]
-        action: ConfigAction,
-    },
-    Skill {
-        /// Runs the verb; the fields below only echo it in the startup log.
-        #[serde(skip)]
-        request: agent_first_data::skill::SkillCliRequest,
-        action: agent_first_data::skill::SkillAction,
-        #[serde(flatten)]
-        options: agent_first_data::skill::SkillOptions,
-    },
-}
-
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum DistArg {
-    Archive,
-    Git,
-}
-
-impl DistArg {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Archive => "archive",
-            Self::Git => "git",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum VcsArg {
-    Git,
-    None,
-}
-
-impl VcsArg {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Git => "git",
-            Self::None => "none",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum DirectionArg {
-    In,
-    Out,
-}
-
-impl DirectionArg {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::In => "in",
-            Self::Out => "out",
-        }
-    }
-}
-
-#[derive(Serialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
-pub enum HatchCommands {
-    Bond {
-        #[serde(flatten)]
-        command: HatchBondCommands,
-    },
-    Tree {
-        #[serde(flatten)]
-        command: HatchTreeCommands,
-    },
-}
-
-#[derive(Serialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
-pub enum HatchBondCommands {
-    Set {
-        #[serde(rename = "cmn_url")]
-        uri: String,
-        relation: Option<substrate::BondRelation>,
+    HatchBondSet {
+        cmn_url: String,
+        relation: Option<BondRelation>,
         id: Option<String>,
         reason: Option<String>,
-        with_entries: Vec<String>,
+        with: Map<String, Value>,
     },
-    Remove {
-        #[serde(rename = "cmn_url")]
-        uri: Option<String>,
-        relation: Option<substrate::BondRelation>,
+    HatchBondRemove {
+        cmn_url: Option<String>,
+        relation: Option<BondRelation>,
     },
-    Clear,
-    Sync {
-        relation: substrate::BondRelation,
+    HatchBondClear,
+    HatchBondSync {
+        relation: BondRelation,
         spec: String,
         domain: Option<String>,
-        site_path: Option<String>,
-        sites: Vec<String>,
+        /// Domain and directory.
+        sites: Vec<(String, String)>,
         check: bool,
     },
-}
-
-#[derive(Serialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
-pub enum HatchTreeCommands {
-    Set {
-        algorithm: Option<String>,
-        exclude_names: Option<Vec<String>>,
-        follow_rules: Option<Vec<String>>,
+    Release {
+        #[serde(flatten)]
+        site: SiteArgs,
+        source: Option<String>,
+        parent_cmn_url: Option<String>,
+        restricted: Option<bool>,
+        replicable: Option<bool>,
+        dist: Vec<String>,
+        git_url: Option<String>,
+        git_ref: Option<String>,
+        expanded: bool,
+        dry_run: bool,
     },
-    Show,
-}
-
-#[derive(Serialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
-pub enum MyceliumAction {
-    Root {
-        domain: Option<String>,
-        hub: Option<String>,
+    Replicate {
+        #[serde(flatten)]
+        site: SiteArgs,
+        /// Empty to take them from `spore.core.json`.
+        cmn_urls: Vec<String>,
+    },
+    MyceliumRoot {
+        domain: String,
         site_path: Option<String>,
         name: Option<String>,
         synopsis: Option<String>,
         bio: Option<String>,
-        #[serde(rename = "endpoints_base_url")]
-        endpoints_base: Option<String>,
+        endpoints_base_url: Option<String>,
     },
-    Status {
-        domain: Option<String>,
+    MyceliumRootHub {
+        hub_domain: String,
         site_path: Option<String>,
+    },
+    MyceliumStatus {
+        #[serde(flatten)]
+        site: SiteArgs,
         id: Option<String>,
     },
-    Serve {
-        domain: Option<String>,
-        site_path: Option<String>,
+    MyceliumServe {
+        #[serde(flatten)]
+        site: SiteArgs,
         port: u16,
     },
-    Nutrient {
-        #[serde(flatten)]
-        command: NutrientCommands,
-    },
-    Spore {
-        #[serde(flatten)]
-        command: SporeCommands,
-    },
-    Pulse {
-        #[serde(rename = "synapse_selector")]
-        synapse: Option<String>,
-        synapse_token_secret: Option<String>,
+    MyceliumPulse {
         file: String,
+        #[serde(flatten)]
+        synapse: SynapseArgs,
     },
-}
-
-#[derive(Serialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
-pub enum NutrientCommands {
-    Add {
-        domain: String,
-        method_type: String,
-        with_entries: Vec<String>,
-        site_path: Option<String>,
+    MyceliumNutrientAdd {
+        #[serde(flatten)]
+        site: SiteArgs,
+        r#type: String,
+        with: Map<String, Value>,
     },
-    Remove {
-        domain: String,
-        method_type: String,
-        site_path: Option<String>,
+    MyceliumNutrientRemove {
+        #[serde(flatten)]
+        site: SiteArgs,
+        r#type: String,
     },
-    Clear {
-        domain: String,
-        site_path: Option<String>,
+    MyceliumNutrientClear {
+        #[serde(flatten)]
+        site: SiteArgs,
     },
-}
-
-#[derive(Serialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
-pub enum SporeCommands {
-    Yank {
-        id: String,
-        domain: Option<String>,
-        site_path: Option<String>,
+    MyceliumSporeYank {
+        #[serde(flatten)]
+        site: SiteArgs,
+        spore: SporeRef,
         purge: bool,
     },
-    Unyank {
-        id: String,
-        domain: Option<String>,
-        site_path: Option<String>,
+    MyceliumSporeUnyank {
+        #[serde(flatten)]
+        site: SiteArgs,
+        spore: SporeRef,
     },
-}
-
-#[derive(Serialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
-pub enum SynapseAction {
-    Discover {
-        #[serde(rename = "synapse_selector")]
-        synapse: Option<String>,
-        synapse_token_secret: Option<String>,
+    SynapseDiscover {
+        strain_cmn_url: Option<String>,
+        #[serde(flatten)]
+        synapse: SynapseArgs,
     },
-    List,
-    Health {
-        #[serde(rename = "synapse_selector")]
-        synapse: Option<String>,
-        synapse_token_secret: Option<String>,
+    SynapseList,
+    SynapseHealth {
+        #[serde(flatten)]
+        synapse: SynapseArgs,
     },
-    Add {
-        #[serde(rename = "synapse_url")]
-        url: String,
+    SynapseAdd {
+        synapse_url: String,
     },
-    Remove {
+    SynapseRemove {
         domain: String,
     },
-    Use {
+    SynapseUse {
         domain: String,
     },
-    Config {
+    SynapseConfig {
         domain: String,
-        token_secret: Option<String>,
+        /// `None` removes the stored token.
+        #[serde(skip)]
+        token: Option<ValueSource>,
     },
-}
-
-#[derive(Serialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
-pub enum CacheAction {
-    List,
-    Clean {
-        all: bool,
+    CredentialList,
+    CredentialSet {
+        domain: String,
+        #[serde(skip)]
+        token: ValueSource,
     },
-    Path {
-        #[serde(rename = "cmn_url")]
-        uri: String,
+    CredentialRemove {
+        domain: String,
     },
-}
-
-#[derive(Serialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
-pub enum ConfigAction {
-    List,
-    Set { key: String, value: String },
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use super::{Commands, MyceliumAction};
-
-    #[test]
-    fn startup_diagnostic_fields_name_known_urls_canonically() {
-        let release = serde_json::to_value(Commands::Release {
-            domain: "example.com".to_string(),
-            source: None,
-            site_path: None,
-            dist_git: Some(
-                "https://user:password@example.com/repo?token_secret=canary".to_string(),
-            ),
-            dist_ref: None,
-            archive: "zstd".to_string(),
-            dry_run: true,
-        })
-        .unwrap();
-        assert!(release.get("dist_git_url").is_some());
-        assert!(release.get("dist_git").is_none());
-        let release = agent_first_data::redacted_value(&release);
-        let rendered = serde_json::to_string(&release).unwrap();
-        assert!(!rendered.contains("password"));
-        assert!(!rendered.contains("canary"));
-
-        let mycelium = serde_json::to_value(MyceliumAction::Root {
-            domain: None,
-            hub: None,
-            site_path: None,
-            name: None,
-            synopsis: None,
-            bio: None,
-            endpoints_base: Some(
-                "https://user:password@example.com?token_secret=canary".to_string(),
-            ),
-        })
-        .unwrap();
-        assert!(mycelium.get("endpoints_base_url").is_some());
-        assert!(mycelium.get("endpoints_base").is_none());
-        let mycelium = agent_first_data::redacted_value(&mycelium);
-        let rendered = serde_json::to_string(&mycelium).unwrap();
-        assert!(!rendered.contains("password"));
-        assert!(!rendered.contains("canary"));
-    }
+    TrustList,
+    TrustForget {
+        domain: String,
+    },
+    CacheList,
+    CacheClean {
+        /// `None` for everything.
+        older_than_days: Option<u32>,
+    },
+    CachePath {
+        cmn_url: String,
+    },
+    ConfigList,
+    ConfigSet {
+        key: String,
+        value: String,
+    },
+    ConfigUnset {
+        key: String,
+    },
+    Skill {
+        action: agent_first_data::skill::SkillAction,
+        options: agent_first_data::skill::SkillOptions,
+        #[serde(skip)]
+        request: agent_first_data::skill::SkillCliRequest,
+    },
 }

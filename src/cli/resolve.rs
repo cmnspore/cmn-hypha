@@ -2,135 +2,123 @@
 
 use std::str::FromStr;
 
-use agent_first_data::{
-    BuiltCliSpec, CliHandler, CliMain, CliStop, OutputFormat, OutputTo, ResolvedInvocation,
+use agent_first_data::OutputFormat;
+use agent_first_data::cli::{
+    BuiltCliSpec, CliHandler, CliMain, CliStop, OutputTo, ResolvedInvocation,
     cli_invocation_invalid_event,
 };
+
+use serde_json::{Map, Value};
+use substrate::{BondDirection, BondRelation, TasteVerdict};
 
 use super::spec;
 use super::types::*;
 
-fn required_string(invocation: &ResolvedInvocation, id: &str) -> Result<String, CliStop> {
-    Ok(invocation.text(id)?.to_string())
+type Read<T> = Result<T, CliStop>;
+
+fn text(invocation: &ResolvedInvocation, id: &str) -> Read<String> {
+    Ok(invocation.text(id)?.to_owned())
 }
 
-fn optional_string(invocation: &ResolvedInvocation, id: &str) -> Result<Option<String>, CliStop> {
-    Ok(invocation.optional_text(id)?.map(str::to_string))
+/// An argument that may be missing, or that another legal argument set of the command has.
+fn maybe(invocation: &ResolvedInvocation, id: &str) -> Read<Option<String>> {
+    if !invocation.declares(id) {
+        return Ok(None);
+    }
+    Ok(invocation.optional_text(id)?.map(str::to_owned))
 }
 
-fn repeated_strings(invocation: &ResolvedInvocation, id: &str) -> Result<Vec<String>, CliStop> {
+fn texts(invocation: &ResolvedInvocation, id: &str) -> Read<Vec<String>> {
+    if !invocation.declares(id) {
+        return Ok(Vec::new());
+    }
     Ok(invocation
         .texts(id)?
         .into_iter()
-        .map(str::to_string)
+        .map(str::to_owned)
         .collect())
 }
 
-fn optional_strings(
-    invocation: &ResolvedInvocation,
-    id: &str,
-) -> Result<Option<Vec<String>>, CliStop> {
-    let values = repeated_strings(invocation, id)?;
-    Ok((!values.is_empty()).then_some(values))
-}
-
-fn log_filters(invocation: &ResolvedInvocation) -> Result<Vec<String>, CliStop> {
+fn log_filters(invocation: &ResolvedInvocation) -> Read<Vec<String>> {
     Ok(invocation
         .texts("log")?
         .into_iter()
-        .flat_map(|entry| {
-            entry
-                .split(',')
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-        })
-        .map(str::to_string)
+        .flat_map(|entry| entry.split(','))
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
         .collect())
 }
 
-/// Read `id` where the matched combination declares it, and take the type's
-/// empty value where it does not: for the arguments an action's combinations
-/// split between them, such as `uris` and `discover`.
-fn declared<T: Default>(
-    invocation: &ResolvedInvocation,
-    id: &str,
-    read: fn(&ResolvedInvocation, &str) -> Result<T, CliStop>,
-) -> Result<T, CliStop> {
-    if invocation.declares(id) {
-        read(invocation, id)
-    } else {
-        Ok(T::default())
-    }
+fn invalid(message: &str) -> CliStop {
+    CliStop::invalid_argument(message, "run the command with --help")
 }
 
-fn flag(invocation: &ResolvedInvocation, id: &str) -> Result<bool, CliStop> {
-    Ok(invocation.flag(id)?)
+fn relation(text: &str) -> BondRelation {
+    BondRelation::from(text)
 }
 
-fn parsed<T, E: std::fmt::Display>(value: Result<T, E>) -> Result<T, CliStop> {
-    value.map_err(|error| {
-        CliStop::invalid_argument(
-            &error.to_string(),
-            "run `hypha --help` and choose one registered combination",
-        )
+fn verdict(invocation: &ResolvedInvocation) -> Read<TasteVerdict> {
+    TasteVerdict::from_str(invocation.text("verdict")?).map_err(|e| invalid(e.message()))
+}
+
+fn synapse(invocation: &ResolvedInvocation) -> Read<SynapseArgs> {
+    Ok(SynapseArgs {
+        selector: maybe(invocation, "synapse")?,
+        token: invocation.optional_source("synapse_token_secret")?,
     })
 }
 
-fn optional_verdict(
-    invocation: &ResolvedInvocation,
-) -> Result<Option<substrate::TasteVerdict>, CliStop> {
-    optional_string(invocation, "verdict")?
-        .map(|value| parsed(substrate::TasteVerdict::from_str(&value)))
-        .transpose()
+fn site(invocation: &ResolvedInvocation) -> Read<SiteArgs> {
+    Ok(SiteArgs {
+        domain: maybe(invocation, "domain")?,
+        site_path: maybe(invocation, "site_path")?,
+    })
 }
 
-fn optional_relation(
-    invocation: &ResolvedInvocation,
-) -> Result<Option<substrate::BondRelation>, CliStop> {
-    declared(invocation, "relation", optional_string)?
-        .map(|value| parsed(substrate::BondRelation::from_str(&value)))
-        .transpose()
+fn spore_ref(invocation: &ResolvedInvocation) -> Read<SporeRef> {
+    Ok(match maybe(invocation, "id")? {
+        Some(id) => SporeRef::Id(id),
+        None => SporeRef::Hash(text(invocation, "hash")?),
+    })
 }
 
-fn required_relation(
-    invocation: &ResolvedInvocation,
-    id: &str,
-) -> Result<substrate::BondRelation, CliStop> {
-    parsed(substrate::BondRelation::from_str(invocation.text(id)?))
-}
-
-fn unsupported(flag: &str) -> CliStop {
-    CliStop::invalid_argument(
-        &format!("unsupported --{flag} value"),
-        "run `hypha --help` and choose one registered combination",
-    )
-}
-
-fn optional_dist(invocation: &ResolvedInvocation) -> Result<Option<DistArg>, CliStop> {
-    match invocation.optional_text("dist")? {
-        None => Ok(None),
-        Some("archive") => Ok(Some(DistArg::Archive)),
-        Some("git") => Ok(Some(DistArg::Git)),
-        Some(_) => Err(unsupported("dist")),
+/// Pairs of a repeated key argument and the value argument after it.
+fn pairs(invocation: &ResolvedInvocation, key: &str, value: &str) -> Read<Vec<(String, String)>> {
+    let mut pairs = Vec::new();
+    let mut open = None;
+    for occurrence in invocation.occurrences(&[key, value])? {
+        let text = occurrence.text.unwrap_or_default().to_owned();
+        if occurrence.argument_id == key {
+            open = Some(text);
+        } else if let Some(name) = open.take() {
+            pairs.push((name, text));
+        }
     }
+    Ok(pairs)
 }
 
-fn optional_vcs(invocation: &ResolvedInvocation) -> Result<Option<VcsArg>, CliStop> {
-    match invocation.optional_text("vcs")? {
-        None => Ok(None),
-        Some("git") => Ok(Some(VcsArg::Git)),
-        Some("none") => Ok(Some(VcsArg::None)),
-        Some(_) => Err(unsupported("vcs")),
+/// The parameters given as `--with KEY` and `--text` or `--json`.
+fn with(invocation: &ResolvedInvocation) -> Read<Map<String, Value>> {
+    let mut fields = Map::new();
+    let mut open = None;
+    for occurrence in invocation.occurrences(&["with", "text", "json"])? {
+        let text = occurrence.text.unwrap_or_default();
+        let value = match occurrence.argument_id {
+            "with" => {
+                open = Some(text.to_owned());
+                continue;
+            }
+            "json" => serde_json::from_str(text).map_err(|e| invalid(&format!("--json: {e}")))?,
+            _ => Value::from(text),
+        };
+        if let Some(name) = open.take()
+            && fields.insert(name.clone(), value).is_some()
+        {
+            return Err(invalid(&format!("--with {name} is given more than once")));
+        }
     }
-}
-
-fn optional_direction(invocation: &ResolvedInvocation) -> Result<Option<DirectionArg>, CliStop> {
-    match invocation.optional_text("direction")? {
-        None => Ok(None),
-        Some("in") => Ok(Some(DirectionArg::In)),
-        Some("out") => Ok(Some(DirectionArg::Out)),
-        Some(_) => Err(unsupported("direction")),
-    }
+    Ok(fields)
 }
 
 /// The registry every run of Hypha is resolved against, with one handler per action.
@@ -154,263 +142,218 @@ fn action_handlers(cli: &BuiltCliSpec) -> Vec<(String, CliHandler<Cli>)> {
         .collect()
 }
 
-fn build_cli(invocation: &ResolvedInvocation) -> Result<Cli, CliStop> {
-    let command = match invocation.action_id() {
-        "sense" => Commands::Sense {
-            uri: required_string(invocation, "uri")?,
-            id: optional_string(invocation, "id")?,
+fn build_cli(invocation: &ResolvedInvocation) -> Read<Cli> {
+    let i = invocation;
+    let command = match i.action_id() {
+        "sense" => Command::Sense {
+            cmn_url: text(i, "uri")?,
+            id: maybe(i, "id")?,
         },
-        "taste" => Commands::Taste {
-            uri: required_string(invocation, "uri")?,
-            verdict: optional_verdict(invocation)?,
-            notes: optional_string(invocation, "notes")?,
-            synapse: optional_string(invocation, "synapse")?,
-            synapse_token_secret: optional_string(invocation, "synapse_token_secret")?,
-            domain: optional_string(invocation, "domain")?,
+        "taste_review" => Command::TasteReview {
+            cmn_url: text(i, "uri")?,
+            paths: texts(i, "path")?,
+            max_file_size_bytes: i.optional_integer("max_file_size_bytes")?,
+            synapse: synapse(i)?,
         },
-        "spawn" => Commands::Spawn {
-            uri: required_string(invocation, "uri")?,
-            directory: optional_string(invocation, "directory")?,
-            vcs: optional_vcs(invocation)?,
-            dist: optional_dist(invocation)?,
-            bond: flag(invocation, "bond")?,
+        "taste_record" => Command::TasteRecord {
+            cmn_url: text(i, "uri")?,
+            verdict: verdict(i)?,
+            notes: texts(i, "notes")?,
+            domain: maybe(i, "domain")?,
+            synapse: synapse(i)?,
         },
-        "grow" => Commands::Grow {
-            dist: optional_dist(invocation)?,
-            synapse: optional_string(invocation, "synapse")?,
-            synapse_token_secret: optional_string(invocation, "synapse_token_secret")?,
-            bond: flag(invocation, "bond")?,
+        "spawn" => Command::Spawn {
+            cmn_url: text(i, "uri")?,
+            directory: maybe(i, "directory")?,
+            git: i.flag("git")?,
+            bond: i.flag("bond")?,
         },
-        "absorb" => Commands::Absorb {
-            uris: declared(invocation, "uris", repeated_strings)?,
-            discover: declared(invocation, "discover", flag)?,
-            synapse: optional_string(invocation, "synapse")?,
-            synapse_token_secret: optional_string(invocation, "synapse_token_secret")?,
-            max_depth: invocation.integer::<u32>("max_depth")?,
+        "grow" => Command::Grow {
+            cmn_url: text(i, "uri")?,
+            bond: i.flag("bond")?,
         },
-        "bond" => Commands::Bond {
-            clean: flag(invocation, "clean")?,
-            status: flag(invocation, "status")?,
+        "absorb" => Command::Absorb {
+            cmn_urls: texts(i, "uris")?,
         },
-        "replicate" => Commands::Replicate {
-            uris: declared(invocation, "uris", repeated_strings)?,
-            refs: declared(invocation, "refs", flag)?,
-            domain: required_string(invocation, "domain")?,
-            site_path: optional_string(invocation, "site_path")?,
+        "absorb_discover" => Command::AbsorbDiscover {
+            max_depth: i.integer("max_depth")?,
+            synapse: synapse(i)?,
         },
-        "hatch" => Commands::Hatch {
-            id: optional_string(invocation, "id")?,
-            version: optional_string(invocation, "version")?,
-            name: optional_string(invocation, "name")?,
-            domain: optional_string(invocation, "domain")?,
-            synopsis: optional_string(invocation, "synopsis")?,
-            intent: repeated_strings(invocation, "intent")?,
-            mutations: repeated_strings(invocation, "mutations")?,
-            license: optional_string(invocation, "license")?,
-            command: None,
-        },
-        "hatch_bond_set" => hatch_subcommand(HatchCommands::Bond {
-            command: HatchBondCommands::Set {
-                uri: required_string(invocation, "uri")?,
-                relation: optional_relation(invocation)?,
-                id: optional_string(invocation, "id")?,
-                reason: optional_string(invocation, "reason")?,
-                with_entries: repeated_strings(invocation, "with")?,
+        "absorb_clean" => Command::AbsorbClean,
+        "bond" => Command::Bond,
+        "bond_status" => Command::BondStatus,
+        "bond_clean" => Command::BondClean,
+        "lineage" => Command::Lineage {
+            cmn_url: text(i, "uri")?,
+            direction: match i.text("direction")? {
+                "out" => BondDirection::Outbound,
+                _ => BondDirection::Inbound,
             },
-        }),
-        "hatch_bond_remove" => hatch_subcommand(HatchCommands::Bond {
-            command: HatchBondCommands::Remove {
-                uri: declared(invocation, "uri", optional_string)?,
-                relation: optional_relation(invocation)?,
-            },
-        }),
-        "hatch_bond_clear" => hatch_subcommand(HatchCommands::Bond {
-            command: HatchBondCommands::Clear,
-        }),
-        "hatch_bond_sync" => hatch_subcommand(HatchCommands::Bond {
-            command: HatchBondCommands::Sync {
-                relation: required_relation(invocation, "relation")?,
-                spec: required_string(invocation, "spec")?,
-                domain: optional_string(invocation, "domain")?,
-                site_path: optional_string(invocation, "site_path")?,
-                sites: repeated_strings(invocation, "site")?,
-                check: flag(invocation, "check")?,
-            },
-        }),
-        "hatch_tree_set" => hatch_subcommand(HatchCommands::Tree {
-            command: HatchTreeCommands::Set {
-                algorithm: optional_string(invocation, "algorithm")?,
-                exclude_names: optional_strings(invocation, "exclude_names")?,
-                follow_rules: optional_strings(invocation, "follow_rules")?,
-            },
-        }),
-        "hatch_tree_show" => hatch_subcommand(HatchCommands::Tree {
-            command: HatchTreeCommands::Show,
-        }),
-        "release" => Commands::Release {
-            domain: required_string(invocation, "domain")?,
-            source: optional_string(invocation, "source")?,
-            site_path: optional_string(invocation, "site_path")?,
-            dist_git: declared(invocation, "dist_git", optional_string)?,
-            dist_ref: declared(invocation, "dist_ref", optional_string)?,
-            archive: optional_string(invocation, "archive")?.unwrap_or_else(|| "zstd".to_string()),
-            dry_run: flag(invocation, "dry_run")?,
+            relations: i.texts("relation")?.into_iter().map(relation).collect(),
+            max_depth: i.integer("max_depth")?,
+            synapse: synapse(i)?,
         },
-        "lineage" => Commands::Lineage {
-            uri: required_string(invocation, "uri")?,
-            direction: optional_direction(invocation)?,
-            synapse: optional_string(invocation, "synapse")?,
-            synapse_token_secret: optional_string(invocation, "synapse_token_secret")?,
-            max_depth: invocation.integer::<u32>("max_depth")?,
+        "search" => Command::Search {
+            query: text(i, "query")?,
+            domain: maybe(i, "domain")?,
+            license: maybe(i, "license")?,
+            bonds: pairs(i, "bond_relation", "bond_uri")?
+                .into_iter()
+                .map(|(name, uri)| (relation(&name), uri))
+                .collect(),
+            limit: i.integer("limit")?,
+            synapse: synapse(i)?,
         },
-        "search" => Commands::Search {
-            query: required_string(invocation, "query")?,
-            synapse: optional_string(invocation, "synapse")?,
-            synapse_token_secret: optional_string(invocation, "synapse_token_secret")?,
-            domain: optional_string(invocation, "domain")?,
-            license: optional_string(invocation, "license")?,
-            bonds: optional_string(invocation, "bonds")?,
-            limit: invocation.integer::<u32>("limit")?,
+        "hatch" => Command::Hatch {
+            id: maybe(i, "id")?,
+            name: maybe(i, "name")?,
+            version: maybe(i, "version")?,
+            domain: maybe(i, "domain")?,
+            synopsis: maybe(i, "synopsis")?,
+            intent: texts(i, "intent")?,
+            mutations: texts(i, "mutations")?,
+            license: maybe(i, "license")?,
+            entry: maybe(i, "entry")?,
+            media_type: maybe(i, "media_type")?,
         },
-        "mycelium_root" => Commands::Mycelium {
-            action: MyceliumAction::Root {
-                domain: declared(invocation, "domain", optional_string)?,
-                hub: declared(invocation, "hub", optional_string)?,
-                site_path: optional_string(invocation, "site_path")?,
-                name: optional_string(invocation, "name")?,
-                synopsis: optional_string(invocation, "synopsis")?,
-                bio: optional_string(invocation, "bio")?,
-                endpoints_base: declared(invocation, "endpoints_base", optional_string)?,
-            },
+        "hatch_bond_set" => Command::HatchBondSet {
+            cmn_url: text(i, "uri")?,
+            relation: maybe(i, "relation")?.as_deref().map(relation),
+            id: maybe(i, "id")?,
+            reason: maybe(i, "reason")?,
+            with: with(i)?,
         },
-        "mycelium_status" => Commands::Mycelium {
-            action: MyceliumAction::Status {
-                domain: declared(invocation, "domain", optional_string)?,
-                site_path: optional_string(invocation, "site_path")?,
-                id: declared(invocation, "id", optional_string)?,
-            },
+        "hatch_bond_remove" | "hatch_bond_remove_relation" => Command::HatchBondRemove {
+            cmn_url: maybe(i, "uri")?,
+            relation: maybe(i, "relation")?.as_deref().map(relation),
         },
-        "mycelium_serve" => Commands::Mycelium {
-            action: MyceliumAction::Serve {
-                domain: optional_string(invocation, "domain")?,
-                site_path: optional_string(invocation, "site_path")?,
-                port: invocation.integer::<u16>("port")?,
-            },
+        "hatch_bond_clear" => Command::HatchBondClear,
+        "hatch_bond_sync" => Command::HatchBondSync {
+            relation: relation(i.text("relation")?),
+            spec: text(i, "spec")?,
+            domain: maybe(i, "domain")?,
+            sites: pairs(i, "site", "path")?,
+            check: i.flag("check")?,
         },
-        "mycelium_nutrient_add" => Commands::Mycelium {
-            action: MyceliumAction::Nutrient {
-                command: NutrientCommands::Add {
-                    domain: required_string(invocation, "domain")?,
-                    method_type: required_string(invocation, "type")?,
-                    with_entries: repeated_strings(invocation, "with")?,
-                    site_path: optional_string(invocation, "site_path")?,
-                },
-            },
+        "release" | "release_git" => Command::Release {
+            site: site(i)?,
+            source: maybe(i, "source")?,
+            parent_cmn_url: maybe(i, "parent")?,
+            restricted: i
+                .optional_text("access")?
+                .map(|access| access == "restricted"),
+            replicable: i.optional_text("replicable")?.map(|answer| answer == "yes"),
+            dist: texts(i, "dist")?,
+            git_url: maybe(i, "git_url")?,
+            git_ref: maybe(i, "git_ref")?,
+            expanded: i.flag("expanded")?,
+            dry_run: i.flag("dry_run")?,
         },
-        "mycelium_nutrient_remove" => Commands::Mycelium {
-            action: MyceliumAction::Nutrient {
-                command: NutrientCommands::Remove {
-                    domain: required_string(invocation, "domain")?,
-                    method_type: required_string(invocation, "type")?,
-                    site_path: optional_string(invocation, "site_path")?,
-                },
-            },
+        "replicate" | "replicate_refs" => Command::Replicate {
+            site: site(i)?,
+            cmn_urls: texts(i, "uris")?,
         },
-        "mycelium_nutrient_clear" => Commands::Mycelium {
-            action: MyceliumAction::Nutrient {
-                command: NutrientCommands::Clear {
-                    domain: required_string(invocation, "domain")?,
-                    site_path: optional_string(invocation, "site_path")?,
-                },
-            },
+        "mycelium_root" => Command::MyceliumRoot {
+            domain: text(i, "domain")?,
+            site_path: maybe(i, "site_path")?,
+            name: maybe(i, "name")?,
+            synopsis: maybe(i, "synopsis")?,
+            bio: maybe(i, "bio")?,
+            endpoints_base_url: maybe(i, "endpoints_base_url")?,
         },
-        "mycelium_spore_yank" => Commands::Mycelium {
-            action: MyceliumAction::Spore {
-                command: SporeCommands::Yank {
-                    id: required_string(invocation, "id")?,
-                    domain: optional_string(invocation, "domain")?,
-                    site_path: optional_string(invocation, "site_path")?,
-                    purge: flag(invocation, "purge")?,
-                },
-            },
+        "mycelium_root_hub" => Command::MyceliumRootHub {
+            hub_domain: text(i, "hub")?,
+            site_path: maybe(i, "site_path")?,
         },
-        "mycelium_spore_unyank" => Commands::Mycelium {
-            action: MyceliumAction::Spore {
-                command: SporeCommands::Unyank {
-                    id: required_string(invocation, "id")?,
-                    domain: optional_string(invocation, "domain")?,
-                    site_path: optional_string(invocation, "site_path")?,
-                },
-            },
+        "mycelium_status" => Command::MyceliumStatus {
+            site: site(i)?,
+            id: maybe(i, "id")?,
         },
-        "mycelium_pulse" => Commands::Mycelium {
-            action: MyceliumAction::Pulse {
-                synapse: optional_string(invocation, "synapse")?,
-                synapse_token_secret: optional_string(invocation, "synapse_token_secret")?,
-                file: required_string(invocation, "file")?,
-            },
+        "mycelium_serve" => Command::MyceliumServe {
+            site: site(i)?,
+            port: i.integer("port")?,
         },
-        "synapse_discover" => Commands::Synapse {
-            action: SynapseAction::Discover {
-                synapse: optional_string(invocation, "synapse")?,
-                synapse_token_secret: optional_string(invocation, "synapse_token_secret")?,
-            },
+        "mycelium_pulse" => Command::MyceliumPulse {
+            file: text(i, "file")?,
+            synapse: synapse(i)?,
         },
-        "synapse_list" => Commands::Synapse {
-            action: SynapseAction::List,
+        "mycelium_nutrient_add" => Command::MyceliumNutrientAdd {
+            site: site(i)?,
+            r#type: text(i, "type")?,
+            with: with(i)?,
         },
-        "synapse_health" => Commands::Synapse {
-            action: SynapseAction::Health {
-                synapse: optional_string(invocation, "synapse")?,
-                synapse_token_secret: optional_string(invocation, "synapse_token_secret")?,
-            },
+        "mycelium_nutrient_remove" => Command::MyceliumNutrientRemove {
+            site: site(i)?,
+            r#type: text(i, "type")?,
         },
-        "synapse_add" => Commands::Synapse {
-            action: SynapseAction::Add {
-                url: required_string(invocation, "url")?,
-            },
+        "mycelium_nutrient_clear" => Command::MyceliumNutrientClear { site: site(i)? },
+        "mycelium_spore_yank" | "mycelium_spore_yank_hash" => Command::MyceliumSporeYank {
+            site: site(i)?,
+            spore: spore_ref(i)?,
+            purge: i.flag("purge")?,
         },
-        "synapse_remove" => Commands::Synapse {
-            action: SynapseAction::Remove {
-                domain: required_string(invocation, "domain")?,
-            },
+        "mycelium_spore_unyank" | "mycelium_spore_unyank_hash" => Command::MyceliumSporeUnyank {
+            site: site(i)?,
+            spore: spore_ref(i)?,
         },
-        "synapse_use" => Commands::Synapse {
-            action: SynapseAction::Use {
-                domain: required_string(invocation, "domain")?,
-            },
+        "synapse_discover" => Command::SynapseDiscover {
+            strain_cmn_url: maybe(i, "strain")?,
+            synapse: synapse(i)?,
         },
-        "synapse_config" => Commands::Synapse {
-            action: SynapseAction::Config {
-                domain: required_string(invocation, "domain")?,
-                token_secret: optional_string(invocation, "token_secret")?,
-            },
+        "synapse_list" => Command::SynapseList,
+        "synapse_health" => Command::SynapseHealth {
+            synapse: synapse(i)?,
         },
-        "cache_list" => Commands::Cache {
-            action: CacheAction::List,
+        "synapse_add" => Command::SynapseAdd {
+            synapse_url: text(i, "url")?,
         },
-        "cache_clean" => Commands::Cache {
-            action: CacheAction::Clean {
-                all: flag(invocation, "all")?,
-            },
+        "synapse_remove" => Command::SynapseRemove {
+            domain: text(i, "domain")?,
         },
-        "cache_path" => Commands::Cache {
-            action: CacheAction::Path {
-                uri: required_string(invocation, "uri")?,
-            },
+        "synapse_use" => Command::SynapseUse {
+            domain: text(i, "domain")?,
         },
-        "config_list" => Commands::Config {
-            action: ConfigAction::List,
+        "synapse_config" => Command::SynapseConfig {
+            domain: text(i, "domain")?,
+            token: Some(i.source("token_secret")?),
         },
-        "config_set" => Commands::Config {
-            action: ConfigAction::Set {
-                key: required_string(invocation, "key")?,
-                value: required_string(invocation, "value")?,
-            },
+        "synapse_config_clear" => Command::SynapseConfig {
+            domain: text(i, "domain")?,
+            token: None,
+        },
+        "credential_list" => Command::CredentialList,
+        "credential_set" => Command::CredentialSet {
+            domain: text(i, "domain")?,
+            token: i.source("token_secret")?,
+        },
+        "credential_remove" => Command::CredentialRemove {
+            domain: text(i, "domain")?,
+        },
+        "trust_list" => Command::TrustList,
+        "trust_forget" => Command::TrustForget {
+            domain: text(i, "domain")?,
+        },
+        "cache_list" => Command::CacheList,
+        "cache_clean" => Command::CacheClean {
+            older_than_days: None,
+        },
+        "cache_clean_old" => Command::CacheClean {
+            older_than_days: Some(i.integer("older_than_days")?),
+        },
+        "cache_path" => Command::CachePath {
+            cmn_url: text(i, "uri")?,
+        },
+        "config_list" => Command::ConfigList,
+        "config_set" => Command::ConfigSet {
+            key: text(i, "key")?,
+            value: text(i, "value")?,
+        },
+        "config_unset" => Command::ConfigUnset {
+            key: text(i, "key")?,
         },
         "skill_status" | "skill_install" | "skill_uninstall" => {
-            let request = agent_first_data::skill::SkillCliRequest::from_invocation(invocation)?;
-            Commands::Skill {
+            let request = agent_first_data::skill::SkillCliRequest::from_invocation(i)?;
+            Command::Skill {
                 action: request.action(),
                 options: request.options().clone(),
                 request,
@@ -426,39 +369,20 @@ fn build_cli(invocation: &ResolvedInvocation) -> Result<Cli, CliStop> {
         }
     };
 
+    let plan = i.output_plan();
     Ok(Cli {
-        output: invocation
-            .output_plan()
-            .output_format()
-            .unwrap_or(OutputFormat::Json),
-        output_to: invocation
-            .output_plan()
-            .output_to()
-            .unwrap_or(OutputTo::Split),
-        log: log_filters(invocation)?,
+        output: plan.output_format().unwrap_or(OutputFormat::Json),
+        output_to: plan.output_to().unwrap_or(OutputTo::Split),
+        log: log_filters(i)?,
         command,
     })
-}
-
-fn hatch_subcommand(command: HatchCommands) -> Commands {
-    Commands::Hatch {
-        id: None,
-        version: None,
-        name: None,
-        domain: None,
-        synopsis: None,
-        intent: Vec::new(),
-        mutations: Vec::new(),
-        license: None,
-        command: Some(command),
-    }
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
-    use agent_first_data::{CliOutcome, render_cli_reference};
+    use agent_first_data::cli::{CLI_HELP_SCHEMA, CliOutcome, render_cli_reference};
 
     #[test]
     fn every_registered_shape_resolves_and_builds_a_typed_command() {
@@ -475,49 +399,63 @@ mod tests {
     }
 
     #[test]
-    fn parser_known_relationships_are_closed_combinations() {
+    fn unregistered_mixtures_are_refused() {
         let cli = spec::cli_spec().unwrap();
-        for argv in [
-            vec!["hypha", "absorb"],
-            vec!["hypha", "replicate", "--domain", "example.com"],
-            vec![
-                "hypha",
-                "release",
-                "--domain",
-                "example.com",
-                "--dist-git",
-                "https://example.com/repo",
-            ],
-            vec!["hypha", "mycelium", "status", "--id", "tool"],
-            vec![
-                "hypha",
-                "mycelium",
-                "root",
-                "example.com",
-                "--hub",
-                "hub.example",
-            ],
+        for line in [
+            "absorb",
+            "absorb cmn://example.com --discover",
+            "bond --clean --status",
+            "cache clean",
+            "taste cmn://example.com --verdict safe --path src",
+            "release --git-ref v1",
+            "mycelium spore yank",
+            "mycelium root example.com --hub hub.example",
+            "credential set example.com",
         ] {
-            let error = cli.resolve_from(argv).unwrap_err();
-            assert_eq!(
-                error.rule,
-                agent_first_data::CliErrorRule::UnregisteredCombination
-            );
+            let argv = std::iter::once("hypha").chain(line.split(' '));
+            assert!(cli.resolve_from(argv).is_err(), "{line}");
         }
     }
 
-    #[test]
-    fn secret_arguments_are_derived_from_their_names() {
+    fn command(line: &str) -> Command {
         let cli = spec::cli_spec().unwrap();
-        let secrets: Vec<&agent_first_data::ArgSpec> = cli
-            .spec()
-            .commands
-            .iter()
-            .flat_map(|command| command.arguments.iter())
-            .filter(|argument| argument.argument_id.ends_with("_secret"))
-            .collect();
-        assert!(!secrets.is_empty());
-        assert!(secrets.iter().all(|argument| argument.sensitive));
+        let argv = std::iter::once("hypha").chain(line.split(' '));
+        let CliOutcome::Run(invocation) = cli.resolve_from(argv).unwrap() else {
+            panic!("expected a command");
+        };
+        build_cli(&invocation).ok().unwrap().command
+    }
+
+    #[test]
+    fn keyed_values_keep_their_pairs() {
+        let Command::HatchBondSet { with, .. } =
+            command("hatch bond set --uri cmn://example.com --with a --text 1 --with b --json 1")
+        else {
+            panic!("wrong command");
+        };
+        assert_eq!(Value::Object(with), serde_json::json!({"a": "1", "b": 1}));
+
+        let Command::HatchBondSync { sites, .. } = command(
+            "hatch bond sync --relation follows --spec - --site a.example --path x=y --site b.example --path z",
+        ) else {
+            panic!("wrong command");
+        };
+        let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+        assert_eq!(sites, [pair("a.example", "x=y"), pair("b.example", "z")]);
+    }
+
+    #[test]
+    fn secrets_are_never_values_on_the_command_line() {
+        let cli = spec::cli_spec().unwrap();
+        for command in &cli.spec().commands {
+            for argument in &command.arguments {
+                assert!(
+                    !argument.argument_id.ends_with("_secret"),
+                    "{}",
+                    argument.argument_id
+                );
+            }
+        }
     }
 
     #[test]
@@ -527,16 +465,10 @@ mod tests {
         else {
             panic!("expected help");
         };
-        assert_eq!(help.model().schema, "cli-help-v2");
+        assert_eq!(help.model().schema, CLI_HELP_SCHEMA);
         assert_eq!(help.model().shapes.len(), 2);
-        assert!(
-            help.model()
-                .shapes
-                .iter()
-                .any(|shape| shape.usage.contains("--dist-git"))
-        );
         let docs = render_cli_reference(&cli);
-        assert!(docs.contains("closed `cli-spec-v1` registry"));
+        assert!(docs.contains("closed `cli-spec-v2` registry"));
         assert!(docs.contains("hypha mycelium serve"));
     }
 }

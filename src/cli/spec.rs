@@ -1,20 +1,17 @@
-//! Hypha's closed `cli-spec-v1` registry.
+//! Hypha's closed `cli-spec-v2` registry.
 //!
 //! This is the single source for argv parsing, typed values, legal argument
-//! combinations, output contracts, help-v2, and the generated CLI reference.
+//! combinations, output contracts, help-v3, and the generated CLI reference.
 
-use agent_first_data::{
-    ArgSpec, BuiltCliSpec, CliSpec, CliSpecError, Combination, CommandSpec, OutputSpec,
-    build_afdata_cli,
+use agent_first_data::cli::{
+    ArgGroup, ArgSpec, BuiltCliSpec, CliSpec, CliSpecError, Combination, CommandSpec, OutputSpec,
+    SourceChannel, SourcedArg, build_afdata_cli,
 };
 
 const VERDICTS: [&str; 5] = ["sweet", "fresh", "safe", "rotten", "toxic"];
-const DISTRIBUTIONS: [&str; 2] = ["archive", "git"];
-const VERSION_CONTROLS: [&str; 2] = ["git", "none"];
-const DIRECTIONS: [&str; 2] = ["in", "out"];
 
-fn finite() -> OutputSpec {
-    OutputSpec::protocol_finite(
+fn protocol_output() -> OutputSpec {
+    OutputSpec::protocol(
         ["json", "yaml", "plain"],
         ["split", "stdout", "stderr"],
         "json",
@@ -23,38 +20,22 @@ fn finite() -> OutputSpec {
     .file_sinks(["stdout", "stderr"])
 }
 
-fn streaming() -> OutputSpec {
-    OutputSpec::protocol_stream(
-        ["json", "yaml", "plain"],
-        ["stdout", "stderr"],
-        "json",
-        "stdout",
-    )
-    .file_sinks(["stdout", "stderr"])
-}
-
-fn lifecycle() -> OutputSpec {
-    finite()
-}
-
+/// One command, or one of its legal argument sets.
 struct Leaf {
     command: CommandSpec,
-    required: Vec<String>,
+    combination: Combination,
     optional: Vec<String>,
-    output: OutputSpec,
+    required: Vec<String>,
 }
 
 impl Leaf {
-    fn new<I, S>(path: I, about: &str) -> Self
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
+    /// `action` is both the action and the name of the argument set.
+    fn new<const N: usize>(path: [&str; N], action: &str, about: &str) -> Self {
         Self {
             command: CommandSpec::new(path).about(about).arg(log_arg()),
+            combination: Combination::new(action).action(action),
+            optional: vec!["log".to_owned()],
             required: Vec::new(),
-            optional: vec!["log".to_string()],
-            output: finite(),
         }
     }
 
@@ -70,94 +51,212 @@ impl Leaf {
         self
     }
 
-    fn stream(mut self) -> Self {
-        self.output = streaming();
+    /// Arguments that depend on each other.
+    fn group<const N: usize>(mut self, arguments: [ArgSpec; N], group: ArgGroup) -> Self {
+        for argument in arguments {
+            self.command = self.command.arg(argument);
+        }
+        self.combination = self.combination.group(group);
         self
     }
 
-    fn single(self, _id: &str, action: &str) -> CommandSpec {
+    /// A secret, given by naming where it is.
+    fn secret(mut self, secret: &SourcedArg, required: bool) -> Self {
+        self.command = self.command.sourced(secret);
+        let group = secret.group();
+        let group = if required { group.required() } else { group };
+        self.combination = self.combination.group(group);
+        self
+    }
+
+    /// Say how this argument set differs from the others of its command.
+    fn case(mut self, about: &str) -> Self {
+        self.combination = self.combination.about(about);
+        self
+    }
+
+    fn synapse(self) -> Self {
+        self.opt(ArgSpec::option("--synapse", "DOMAIN_OR_URL").about("Synapse node to use"))
+            .secret(&synapse_token(), false)
+    }
+
+    /// The site a command changes. `defaults.domain` stands in for a missing domain.
+    fn site(self) -> Self {
+        self.opt(ArgSpec::positional("domain", 0, "DOMAIN").about("Domain of the site"))
+            .opt(site_path())
+    }
+
+    fn done(self) -> CommandSpec {
         self.command.combination(
-            Combination::new(action)
-                .action(action)
+            self.combination
                 .required(self.required)
                 .optional(self.optional)
-                .output(self.output),
+                .output(protocol_output()),
         )
     }
 
-    fn parts(self) -> (CommandSpec, Vec<String>, Vec<String>, OutputSpec) {
-        (self.command, self.required, self.optional, self.output)
+    /// Finish with another legal argument set for the same command. Both share the
+    /// optional arguments given so far; `about` says what this one is for.
+    fn or(self, other: Alternative) -> CommandSpec {
+        self.or_each([other])
+    }
+
+    fn or_each<const N: usize>(mut self, others: [Alternative; N]) -> CommandSpec {
+        let mut combinations = Vec::new();
+        for other in others {
+            let mut combination = Combination::new(other.action)
+                .action(other.action)
+                .about(other.about)
+                .output(protocol_output());
+            let mut required = Vec::new();
+            let mut optional = vec!["log".to_owned()];
+            for (argument, is_required) in other.arguments {
+                let id = argument.argument_id.clone();
+                if is_required {
+                    required.push(id.clone());
+                } else {
+                    optional.push(id.clone());
+                }
+                if !self.command.arguments.iter().any(|a| a.argument_id == id) {
+                    self.command = self.command.arg(argument);
+                }
+            }
+            for secret in other.secrets {
+                let new = secret.args().into_iter().any(|argument| {
+                    let id = argument.argument_id;
+                    !self.command.arguments.iter().any(|a| a.argument_id == id)
+                });
+                if new {
+                    self.command = self.command.sourced(&secret);
+                }
+                combination = combination.group(secret.group());
+            }
+            combinations.push(combination.required(required).optional(optional));
+        }
+        let mut command = self.done();
+        for combination in combinations {
+            command = command.combination(combination);
+        }
+        command
     }
 }
 
-fn synapse() -> ArgSpec {
-    ArgSpec::option("--synapse", "DOMAIN_OR_URL").about("Synapse domain or URL")
+struct Alternative {
+    action: &'static str,
+    about: &'static str,
+    arguments: Vec<(ArgSpec, bool)>,
+    secrets: Vec<SourcedArg>,
 }
 
-fn synapse_token() -> ArgSpec {
-    ArgSpec::option("--synapse-token-secret", "TOKEN")
-        .about("Authentication token overriding the configured Synapse token")
+impl Alternative {
+    fn new(action: &'static str, about: &'static str) -> Self {
+        Self {
+            action,
+            about,
+            arguments: Vec::new(),
+            secrets: Vec::new(),
+        }
+    }
+
+    fn req(mut self, argument: ArgSpec) -> Self {
+        self.arguments.push((argument, true));
+        self
+    }
+
+    fn opt(mut self, argument: ArgSpec) -> Self {
+        self.arguments.push((argument, false));
+        self
+    }
+}
+
+/// The first positional argument: what the command is about.
+fn uri(about: &str) -> ArgSpec {
+    ArgSpec::positional("uri", 0, "CMN_URL").about(about)
+}
+
+fn uris(about: &str) -> ArgSpec {
+    ArgSpec::positional("uris", 0, "CMN_URL")
+        .repeatable()
+        .about(about)
+}
+
+fn domain_option(about: &str) -> ArgSpec {
+    ArgSpec::option("--domain", "DOMAIN").about(about)
 }
 
 fn site_path() -> ArgSpec {
-    ArgSpec::option("--site-path", "PATH").about("Custom mycelium site directory")
+    ArgSpec::option("--site-path", "PATH")
+        .nonempty()
+        .about("Site directory instead of the one below CMN_HOME")
+}
+
+fn synapse_token() -> SourcedArg {
+    // Never on the command line itself, where other processes can read it.
+    SourcedArg::new(
+        "--synapse-token-secret",
+        [SourceChannel::Env, SourceChannel::File],
+    )
+    .about("Token for the Synapse, instead of SYNAPSE_TOKEN_SECRET or the stored one")
+}
+
+fn token() -> SourcedArg {
+    SourcedArg::new(
+        "--token-secret",
+        [
+            SourceChannel::Env,
+            SourceChannel::File,
+            SourceChannel::Prompt,
+        ],
+    )
+    .about("Bearer token")
+}
+
+fn max_depth() -> ArgSpec {
+    ArgSpec::option("--max-depth", "COUNT")
+        .integer_in(1..=100)
+        .default_integer(10)
+        .about("Steps to follow from the spore")
+}
+
+fn relation(about: &str) -> ArgSpec {
+    ArgSpec::option("--relation", "RELATION").about(about)
+}
+
+/// `--with KEY` followed by `--text TEXT` or `--json JSON`, any number of times.
+fn with_group() -> ([ArgSpec; 3], ArgGroup) {
+    (
+        [
+            ArgSpec::option("--with", "KEY")
+                .repeatable()
+                .nonempty()
+                .about("Name of a parameter; its value follows as --text or --json"),
+            ArgSpec::option("--text", "TEXT")
+                .repeatable()
+                .about("Text value of the parameter before it"),
+            ArgSpec::option("--json", "JSON")
+                .json()
+                .repeatable()
+                .about("JSON value of the parameter before it"),
+        ],
+        ArgGroup::new(["text", "json"])
+            .repeatable()
+            .keyed_by("with"),
+    )
 }
 
 pub fn cli_spec() -> Result<BuiltCliSpec, CliSpecError> {
     let mut spec = CliSpec::new("hypha", env!("CARGO_PKG_VERSION"))
         .display_name(env!("DISPLAY_NAME"))
         .about(env!("CARGO_PKG_DESCRIPTION"))
-        .lifecycle_output(lifecycle())
-        .command(CommandSpec::root())
-        .command(sense())
-        .command(taste())
-        .command(spawn())
-        .command(grow())
-        .command(absorb())
-        .command(bond())
-        .command(replicate())
-        .command(hatch())
-        .command(CommandSpec::new(["hatch", "bond"]).about("Manage bonds in spore.core.json"))
-        .command(hatch_bond_set())
-        .command(hatch_bond_remove())
-        .command(hatch_bond_clear())
-        .command(hatch_bond_sync())
-        .command(CommandSpec::new(["hatch", "tree"]).about("Manage tree hashing configuration"))
-        .command(hatch_tree_set())
-        .command(hatch_tree_show())
-        .command(release())
-        .command(lineage())
-        .command(search())
-        .command(CommandSpec::new(["mycelium"]).about("Manage a local mycelium site"))
-        .command(mycelium_root())
-        .command(mycelium_status())
-        .command(mycelium_serve())
-        .command(
-            CommandSpec::new(["mycelium", "nutrient"]).about("Manage nutrient payment methods"),
-        )
-        .command(mycelium_nutrient_add())
-        .command(mycelium_nutrient_remove())
-        .command(mycelium_nutrient_clear())
-        .command(CommandSpec::new(["mycelium", "spore"]).about("Manage published spore inventory"))
-        .command(mycelium_spore_yank())
-        .command(mycelium_spore_unyank())
-        .command(mycelium_pulse())
-        .command(CommandSpec::new(["synapse"]).about("Manage Synapse node connections"))
-        .command(synapse_discover())
-        .command(synapse_list())
-        .command(synapse_health())
-        .command(synapse_add())
-        .command(synapse_remove())
-        .command(synapse_use())
-        .command(synapse_config())
-        .command(CommandSpec::new(["cache"]).about("Manage the local spore cache"))
-        .command(cache_list())
-        .command(cache_clean())
-        .command(cache_path())
-        .command(CommandSpec::new(["config"]).about("View or modify Hypha configuration"))
-        .command(config_list())
-        .command(config_set());
-    for command in skill_commands() {
+        .lifecycle_output(protocol_output())
+        .command(CommandSpec::root());
+    for command in visitor_commands()
+        .into_iter()
+        .chain(author_commands())
+        .chain(site_commands())
+        .chain(local_commands())
+        .chain(skill_commands())
+    {
         spec = spec.command(command);
     }
     if let Some(build) = Some(env!("GIT_SHA")).filter(|sha| *sha != "unknown") {
@@ -166,588 +265,541 @@ pub fn cli_spec() -> Result<BuiltCliSpec, CliSpecError> {
     build_afdata_cli(spec)
 }
 
-fn sense() -> CommandSpec {
-    Leaf::new(["sense"], "Resolve a CMN URI and show its metadata")
-        .req(ArgSpec::positional("uri", 0, "CMN_URL").about("CMN URI to resolve"))
-        .opt(ArgSpec::option("--id", "SPORE_ID").about("Resolve the latest spore with this id"))
-        .single("sense", "sense")
-}
-
-fn taste() -> CommandSpec {
-    Leaf::new(["taste"], "Download a spore for review or record a verdict")
-        .req(ArgSpec::positional("uri", 0, "CMN_URL").about("CMN URI to evaluate"))
-        .opt(
-            ArgSpec::option_enum("--verdict", VERDICTS)
-                .value_name("VERDICT")
-                .about("Verdict to record"),
+fn visitor_commands() -> Vec<CommandSpec> {
+    vec![
+        Leaf::new(
+            ["sense"],
+            "sense",
+            "Resolve a CMN URI and show the verified documents",
         )
-        .opt(ArgSpec::option("--notes", "TEXT").about("Notes accompanying the verdict"))
-        .opt(synapse())
-        .opt(synapse_token())
-        .opt(ArgSpec::option("--domain", "DOMAIN").about("Domain used to sign a taste report"))
-        .single("taste", "taste")
-}
-
-fn spawn() -> CommandSpec {
-    Leaf::new(["spawn"], "Create a working copy of a spore")
-        .req(ArgSpec::positional("uri", 0, "CMN_URL").about("Spore URI to copy"))
-        .opt(ArgSpec::positional("directory", 1, "DIRECTORY").about("Target directory"))
+        .req(uri("URI of a domain, spore, mycelium, or taste report"))
         .opt(
-            ArgSpec::option_enum("--vcs", VERSION_CONTROLS)
-                .value_name("TYPE")
-                .about("Version-control initialization"),
+            ArgSpec::option("--id", "SPORE_ID")
+                .about("Show the spore that the domain lists under this id"),
         )
-        .opt(
-            ArgSpec::option_enum("--dist", DISTRIBUTIONS)
-                .value_name("SOURCE")
-                .about("Preferred distribution source"),
+        .done(),
+        Leaf::new(
+            ["taste"],
+            "taste_review",
+            "Fetch a spore for review, or record a verdict",
         )
-        .opt(ArgSpec::flag("--bond").about("Fetch the spore's bonds after spawning"))
-        .single("spawn", "spawn")
-}
-
-fn grow() -> CommandSpec {
-    Leaf::new(
-        ["grow"],
-        "Update a spawned working copy through Synapse lineage",
-    )
-    .opt(
-        ArgSpec::option_enum("--dist", DISTRIBUTIONS)
-            .value_name("SOURCE")
-            .about("Override the distribution source"),
-    )
-    .opt(synapse())
-    .opt(synapse_token())
-    .opt(ArgSpec::flag("--bond").about("Update and fetch bonds too"))
-    .single("grow", "grow")
-}
-
-fn absorb() -> CommandSpec {
-    let leaf = Leaf::new(["absorb"], "Prepare spores for AI-assisted merge")
+        .case("Fetch for review")
+        .req(uri("URI of a spore, mycelium, or domain"))
         .opt(
-            ArgSpec::positional("uris", 0, "CMN_URL")
+            ArgSpec::option("--path", "PATTERN")
+                .nonempty()
                 .repeatable()
-                .about("One or more spore URIs"),
+                .about("Fetch only matching files; written like a line of .gitignore"),
         )
-        .opt(ArgSpec::flag("--discover").about("Discover descendants through Synapse"))
-        .opt(synapse())
-        .opt(synapse_token())
         .opt(
-            ArgSpec::option_i64("--max-depth", "COUNT")
-                .range(0, i64::from(u32::MAX))
-                .default_i64(10)
-                .about("Maximum lineage depth"),
-        );
-    let (command, _, optional, output) = leaf.parts();
-    let common: Vec<String> = optional
-        .iter()
-        .filter(|id| *id != "uris" && *id != "discover")
-        .cloned()
-        .collect();
-    command
-        .combination(
-            Combination::new("absorb_explicit")
-                .action("absorb")
-                .about("Absorb the listed URIs")
-                .required(["uris"])
-                .optional(common.clone())
-                .output(output.clone()),
+            ArgSpec::option("--max-file-size-bytes", "BYTES")
+                .integer_in(0..=i64::MAX)
+                .about("Fetch only files up to this size"),
         )
-        .combination(
-            Combination::new("absorb_discover")
-                .action("absorb")
-                .about("Discover descendants and absorb them")
-                .required(["discover"])
-                .optional(common)
-                .output(output),
-        )
-}
-
-fn bond() -> CommandSpec {
-    Leaf::new(["bond"], "Fetch bonds from spore.core.json")
-        .opt(ArgSpec::flag("--clean").about("Remove cached bonds no longer declared"))
-        .opt(ArgSpec::flag("--status").about("Show status without fetching"))
-        .single("bond", "bond")
-}
-
-fn replicate() -> CommandSpec {
-    let leaf = Leaf::new(
-        ["replicate"],
-        "Copy spores to another domain without changing hashes",
-    )
-    .opt(
-        ArgSpec::positional("uris", 0, "CMN_URL")
-            .repeatable()
-            .about("One or more spore URIs"),
-    )
-    .opt(ArgSpec::flag("--refs").about("Replicate every non-self bond"))
-    .req(ArgSpec::option("--domain", "DOMAIN").about("Target publisher domain"))
-    .opt(site_path());
-    let (command, required, optional, output) = leaf.parts();
-    let domain = required;
-    let common: Vec<String> = optional
-        .iter()
-        .filter(|id| *id != "uris" && *id != "refs")
-        .cloned()
-        .collect();
-    command
-        .combination(
-            Combination::new("replicate_explicit")
-                .action("replicate")
-                .about("Replicate the listed URIs")
-                .required(
-                    domain
-                        .iter()
-                        .cloned()
-                        .chain(std::iter::once("uris".to_string())),
+        .synapse()
+        .or(Alternative {
+            secrets: vec![synapse_token()],
+            ..Alternative::new("taste_record", "Record a verdict")
+                .req(uri(""))
+                .req(
+                    ArgSpec::option("--verdict", "VERDICT")
+                        .one_of(VERDICTS)
+                        .about("Verdict to record"),
                 )
-                .optional(common.clone())
-                .output(output.clone()),
-        )
-        .combination(
-            Combination::new("replicate_refs")
-                .action("replicate")
-                .about("Replicate every declared non-self bond")
-                .required(
-                    domain
-                        .into_iter()
-                        .chain(std::iter::once("refs".to_string())),
+                .opt(
+                    ArgSpec::option("--notes", "TEXT")
+                        .repeatable()
+                        .about("Finding behind the verdict; repeat for more"),
                 )
-                .optional(common)
-                .output(output),
+                .opt(domain_option("Domain to sign a public report as"))
+                .opt(ArgSpec::option("--synapse", "DOMAIN_OR_URL"))
+        }),
+        Leaf::new(["spawn"], "spawn", "Make a working copy of a spore")
+            .req(uri("Spore to copy"))
+            .opt(
+                ArgSpec::positional("directory", 1, "DIRECTORY")
+                    .nonempty()
+                    .about("Target directory"),
+            )
+            .opt(ArgSpec::flag("--git").about("Start a git repository in it"))
+            .opt(ArgSpec::flag("--bond").about("Fetch the spore's bonds too"))
+            .done(),
+        Leaf::new(
+            ["grow"],
+            "grow",
+            "Switch an unmodified working copy to another spore",
         )
-}
-
-fn hatch() -> CommandSpec {
-    Leaf::new(["hatch"], "Create or update spore.core.json")
-        .opt(ArgSpec::option("--id", "ID").about("Opaque spore identifier"))
-        .opt(ArgSpec::option("--version", "VERSION").about("Spore version"))
-        .opt(ArgSpec::option("--name", "NAME").about("Display name"))
-        .opt(ArgSpec::option("--domain", "DOMAIN").about("Publisher domain"))
-        .opt(ArgSpec::option("--synopsis", "TEXT").about("Short description"))
+        .req(uri("Spore to switch to"))
+        .opt(ArgSpec::flag("--bond").about("Fetch its bonds too"))
+        .done(),
+        Leaf::new(
+            ["absorb"],
+            "absorb",
+            "Lay out spores for merging into this one",
+        )
+        .case("Absorb the spores named")
+        .req(uris("Spores to absorb"))
+        .or_each([
+            Alternative {
+                secrets: vec![synapse_token()],
+                ..Alternative::new("absorb_discover", "Absorb what descends from the upstream")
+                    .req(
+                        ArgSpec::flag("--discover")
+                            .about("Ask a Synapse for descendants of the tracked upstream"),
+                    )
+                    .opt(max_depth())
+                    .opt(ArgSpec::option("--synapse", "DOMAIN_OR_URL").about("Synapse node to use"))
+            },
+            Alternative::new("absorb_clean", "Remove what was laid out")
+                .req(ArgSpec::flag("--clean").about("Remove .cmn/absorb")),
+        ]),
+        Leaf::new(
+            ["bond"],
+            "bond",
+            "Fetch the spores that spore.core.json bonds to",
+        )
+        .case("Fetch what is missing")
+        .or_each([
+            Alternative::new("bond_status", "Show which bonds are fetched")
+                .req(ArgSpec::flag("--status").about("Show without fetching")),
+            Alternative::new("bond_clean", "Remove fetched spores no longer bonded to")
+                .req(ArgSpec::flag("--clean").about("Remove what is no longer declared")),
+        ]),
+        Leaf::new(
+            ["lineage"],
+            "lineage",
+            "Show the descendants or origins of a spore",
+        )
+        .req(uri("Spore to start from"))
         .opt(
-            ArgSpec::option("--intent", "TEXT")
-                .repeatable()
-                .about("Permanent intent; repeat for more entries"),
-        )
-        .opt(
-            ArgSpec::option("--mutations", "TEXT")
-                .repeatable()
-                .about("Changes from the parent; repeat for more entries"),
-        )
-        .opt(ArgSpec::option("--license", "SPDX").about("SPDX license identifier"))
-        .single("hatch", "hatch")
-}
-
-fn hatch_bond_set() -> CommandSpec {
-    Leaf::new(["hatch", "bond", "set"], "Add or update one bond by URI")
-        .req(ArgSpec::option("--uri", "CMN_URL").about("Bond URI and match key"))
-        .opt(ArgSpec::option("--relation", "RELATION").about("Bond relation"))
-        .opt(ArgSpec::option("--id", "ID").about("Bond id"))
-        .opt(ArgSpec::option("--reason", "TEXT").about("Why this bond exists"))
-        .opt(
-            ArgSpec::option("--with", "KEY=VALUE")
-                .repeatable()
-                .about("Bond parameter with a JSON value"),
-        )
-        .single("set", "hatch_bond_set")
-}
-
-fn hatch_bond_remove() -> CommandSpec {
-    let leaf = Leaf::new(
-        ["hatch", "bond", "remove"],
-        "Remove bonds matching a URI, relation, or both",
-    )
-    .opt(ArgSpec::option("--uri", "CMN_URL").about("URI to match"))
-    .opt(ArgSpec::option("--relation", "RELATION").about("Relation to match"));
-    let (command, _, optional, output) = leaf.parts();
-    let log = optional
-        .iter()
-        .filter(|id| *id == "log")
-        .cloned()
-        .collect::<Vec<_>>();
-    command
-        .combination(
-            Combination::new("hatch_bond_remove_uri")
-                .action("hatch_bond_remove")
-                .about("Match by URI, optionally narrowed by relation")
-                .required(["uri"])
-                .optional(
-                    log.iter()
-                        .cloned()
-                        .chain(std::iter::once("relation".to_string())),
-                )
-                .output(output.clone()),
-        )
-        .combination(
-            Combination::new("hatch_bond_remove_relation")
-                .action("hatch_bond_remove")
-                .about("Match every bond with one relation")
-                .required(["relation"])
-                .optional(log)
-                .output(output),
-        )
-}
-
-fn hatch_bond_clear() -> CommandSpec {
-    Leaf::new(["hatch", "bond", "clear"], "Remove every bond").single("clear", "hatch_bond_clear")
-}
-
-fn hatch_bond_sync() -> CommandSpec {
-    Leaf::new(
-        ["hatch", "bond", "sync"],
-        "Reconcile one relation to a declarative JSON spec",
-    )
-    .req(ArgSpec::option("--relation", "RELATION").about(
-        "Relation to reconcile; a desired URI in another relation is an error",
-    ))
-    .req(ArgSpec::option("--spec", "PATH_OR_STDIN").about(
-        "JSON array [{id, domain?, reason?, with?, uri?}] from file or stdin (-); spec order is preserved and with is replaced",
-    ))
-    .opt(ArgSpec::option("--domain", "DOMAIN").about(
-        "Domain used to resolve omitted URIs for entries without their own domain",
-    ))
-    .opt(site_path())
-    .opt(
-        ArgSpec::option("--site", "DOMAIN=PATH")
-            .repeatable()
-            .about("Mycelium site directory for entries on DOMAIN; repeat per domain"),
-    )
-    .opt(ArgSpec::flag("--check").about(
-        "Report drift without writing; exit 7 includes order changes (reordered=true)",
-    ))
-    .single("sync", "hatch_bond_sync")
-}
-
-fn hatch_tree_set() -> CommandSpec {
-    Leaf::new(["hatch", "tree", "set"], "Set tree hashing configuration")
-        .opt(ArgSpec::option("--algorithm", "ALGORITHM").about("Tree hash algorithm"))
-        .opt(
-            ArgSpec::option("--exclude-names", "NAME")
-                .repeatable()
-                .about("File or directory name to exclude"),
+            ArgSpec::option("--direction", "DIRECTION")
+                .one_of(["in", "out"])
+                .default("in")
+                .about("in for descendants, out for origins"),
         )
         .opt(
-            ArgSpec::option("--follow-rules", "FILE")
-                .repeatable()
-                .about("Ignore-rule file to follow"),
+            relation("Follow this relation instead of spawned_from and absorbed_from").repeatable(),
         )
-        .single("set", "hatch_tree_set")
+        .opt(max_depth())
+        .synapse()
+        .done(),
+        Leaf::new(["search"], "search", "Search spores through a Synapse")
+            .req(ArgSpec::positional("query", 0, "QUERY").about("Search text"))
+            .opt(domain_option("Only spores of this domain"))
+            .opt(ArgSpec::option("--license", "SPDX").about("Only spores with this license"))
+            .group(
+                [
+                    ArgSpec::option("--bond-relation", "RELATION")
+                        .repeatable()
+                        .about("Only spores with this bond; its target follows as --bond-uri"),
+                    ArgSpec::option("--bond-uri", "CMN_URL")
+                        .repeatable()
+                        .about("Target of the relation before it"),
+                ],
+                ArgGroup::new(["bond_uri"])
+                    .repeatable()
+                    .keyed_by("bond_relation"),
+            )
+            .opt(
+                ArgSpec::option("--limit", "COUNT")
+                    .integer_in(1..=100)
+                    .default_integer(20)
+                    .about("Most results"),
+            )
+            .synapse()
+            .done(),
+    ]
 }
 
-fn hatch_tree_show() -> CommandSpec {
-    Leaf::new(["hatch", "tree", "show"], "Show tree hashing configuration")
-        .single("show", "hatch_tree_show")
+fn author_commands() -> Vec<CommandSpec> {
+    let (with, with_values) = with_group();
+    vec![
+        Leaf::new(["hatch"], "hatch", "Create or change spore.core.json")
+            .opt(ArgSpec::option("--id", "ID").about("Name that stays the same across releases"))
+            .opt(ArgSpec::option("--name", "NAME").about("Display name"))
+            .opt(ArgSpec::option("--version", "VERSION").about("Label for people; never compared"))
+            .opt(domain_option("Domain that will publish it"))
+            .opt(ArgSpec::option("--synopsis", "TEXT").about("Short description"))
+            .opt(
+                ArgSpec::option("--intent", "TEXT")
+                    .repeatable()
+                    .about("What it is for; repeat for more"),
+            )
+            .opt(
+                ArgSpec::option("--mutations", "TEXT")
+                    .repeatable()
+                    .about("Change from the spore before it; repeat for more"),
+            )
+            .opt(ArgSpec::option("--license", "SPDX").about("SPDX license identifier"))
+            .opt(ArgSpec::option("--entry", "PATH").about("File to open first"))
+            .opt(ArgSpec::option("--media-type", "TYPE").about("Media type of the content"))
+            .done(),
+        CommandSpec::new(["hatch", "bond"]).about("Manage the bonds in spore.core.json"),
+        Leaf::new(
+            ["hatch", "bond", "set"],
+            "hatch_bond_set",
+            "Add or change a bond",
+        )
+        .req(ArgSpec::option("--uri", "CMN_URL").about("Target; an existing bond matches by it"))
+        .opt(relation("Relation; needed for a new bond"))
+        .opt(ArgSpec::option("--id", "ID").about("Id of the target"))
+        .opt(ArgSpec::option("--reason", "TEXT").about("Why the bond exists"))
+        .group(with, with_values)
+        .done(),
+        Leaf::new(
+            ["hatch", "bond", "remove"],
+            "hatch_bond_remove",
+            "Remove bonds",
+        )
+        .case("Match by target, and by relation if given")
+        .req(ArgSpec::option("--uri", "CMN_URL").about("Target to match"))
+        .opt(relation("Relation to match"))
+        .or(Alternative::new(
+            "hatch_bond_remove_relation",
+            "Remove all bonds of a relation",
+        )
+        .req(relation(""))),
+        Leaf::new(
+            ["hatch", "bond", "clear"],
+            "hatch_bond_clear",
+            "Remove every bond",
+        )
+        .done(),
+        Leaf::new(
+            ["hatch", "bond", "sync"],
+            "hatch_bond_sync",
+            "Make the bonds of one relation equal to a list",
+        )
+        .req(relation("Relation to change; others stay as they are"))
+        .req(ArgSpec::option("--spec", "PATH").nonempty().about(
+            "JSON array of {id, uri?, domain?, source?, reason?, with?} in a file, or - for stdin",
+        ))
+        .opt(domain_option("Domain of entries that name none"))
+        .group(
+            [
+                ArgSpec::option("--site", "DOMAIN")
+                    .repeatable()
+                    .about("Domain whose site is elsewhere; its directory follows as --path"),
+                ArgSpec::option("--path", "PATH")
+                    .repeatable()
+                    .nonempty()
+                    .about("Site directory of the domain before it"),
+            ],
+            ArgGroup::new(["path"]).repeatable().keyed_by("site"),
+        )
+        .opt(ArgSpec::flag("--check").about("Only compare; exit 7 if something differs"))
+        .done(),
+        release(),
+        Leaf::new(
+            ["replicate"],
+            "replicate",
+            "Host spores of other domains under the same hash",
+        )
+        .case("Host the spores named")
+        .req(uris("Spores to host"))
+        .opt(domain_option("Domain that will host them"))
+        .opt(site_path())
+        .or(
+            Alternative::new("replicate_refs", "Host every spore this one bonds to")
+                .req(ArgSpec::flag("--refs").about("Take the spores from spore.core.json"))
+                .opt(domain_option(""))
+                .opt(site_path()),
+        ),
+    ]
 }
 
 fn release() -> CommandSpec {
-    let leaf = Leaf::new(["release"], "Sign and publish a spore")
-        .req(ArgSpec::option("--domain", "DOMAIN").about("Target publisher domain"))
-        .opt(ArgSpec::option("--source", "PATH").about("Spore source directory"))
+    let common = || {
+        vec![
+            domain_option("Domain to publish on"),
+            ArgSpec::option("--source", "PATH")
+                .nonempty()
+                .about("Directory of the spore instead of this one"),
+            site_path(),
+            ArgSpec::option("--parent", "CMN_URL")
+                .about("Spore this one continues, instead of the previous release"),
+            ArgSpec::option("--access", "ACCESS")
+                .one_of(["public", "restricted"])
+                .about("Who may fetch it; as in the previous release, or public"),
+            ArgSpec::option("--replicable", "ANSWER")
+                .one_of(["yes", "no"])
+                .about("Whether others may host it; as in the previous release, or yes if public"),
+            ArgSpec::option("--dist", "WAY")
+                .one_of(["archive", "tree"])
+                .repeatable()
+                .about("Way to fetch it, best first; as in the previous release, or archive"),
+            ArgSpec::flag("--expanded").about("Also publish the files under their own names"),
+            ArgSpec::flag("--dry-run").about("Show the URI without writing"),
+        ]
+    };
+    let mut leaf = Leaf::new(
+        ["release"],
+        "release",
+        "Sign a spore and publish it on a site",
+    )
+    .case("Publish from a source directory");
+    let mut with_git = Alternative::new("release_git", "Also say where the source repository is")
+        .req(
+            ArgSpec::option("--git-url", "URL")
+                .about("Source repository, for people; never fetched"),
+        )
+        .opt(ArgSpec::option("--git-ref", "REF").about("Tag, branch, or commit in it"));
+    for argument in common() {
+        leaf = leaf.opt(argument);
+    }
+    for argument in common() {
+        with_git = with_git.opt(argument);
+    }
+    leaf.or(with_git)
+}
+
+fn site_commands() -> Vec<CommandSpec> {
+    let (with, with_values) = with_group();
+    let nutrient_type = || ArgSpec::option("--type", "TYPE").about("Type of the method");
+    let by_id = || ArgSpec::option("--id", "SPORE_ID").about("The site's own spore with this id");
+    let by_hash = || ArgSpec::option("--hash", "HASH").about("Any spore of the site");
+    let purge = || ArgSpec::flag("--purge").about("Delete the published files too");
+    vec![
+        CommandSpec::new(["mycelium"]).about("Manage a site"),
+        Leaf::new(
+            ["mycelium", "root"],
+            "mycelium_root",
+            "Establish the site of a domain, or change it",
+        )
+        .case("Establish or change the site of a domain")
+        .req(ArgSpec::positional("domain", 0, "DOMAIN").about("Domain of the site"))
         .opt(site_path())
-        .opt(ArgSpec::option("--dist-git", "URL").about("External git repository"))
-        .opt(ArgSpec::option("--dist-ref", "REF").about("Tag, branch, or commit"))
+        .opt(ArgSpec::option("--name", "NAME").about("Name of the site or author"))
+        .opt(ArgSpec::option("--synopsis", "TEXT").about("Short description"))
+        .opt(ArgSpec::option("--bio", "MARKDOWN").about("Longer description"))
         .opt(
-            ArgSpec::option_enum("--archive", ["zstd"])
-                .value_name("FORMAT")
-                .default("zstd")
-                .about("Generated archive format"),
+            ArgSpec::option("--endpoints-base-url", "URL")
+                .about("Where the public files will be; https://DOMAIN by default"),
         )
-        .opt(ArgSpec::flag("--dry-run").about("Compute the URI without writing"));
-    let (command, required, optional, output) = leaf.parts();
-    let common: Vec<String> = optional
-        .iter()
-        .filter(|id| *id != "dist_git" && *id != "dist_ref")
-        .cloned()
-        .collect();
-    command
-        .combination(
-            Combination::new("release_archive")
-                .action("release")
-                .about("Release from local source and archive")
-                .required(required.clone())
-                .optional(common.clone())
-                .output(output.clone()),
+        .or(Alternative::new(
+            "mycelium_root_hub",
+            "Make an identity for taste reports on a hub",
         )
-        .combination(
-            Combination::new("release_git")
-                .action("release")
-                .about("Release with an external git distribution")
-                .required(
-                    required
-                        .into_iter()
-                        .chain(["dist_git".to_string(), "dist_ref".to_string()]),
-                )
-                .optional(common)
-                .output(output),
+        .req(ArgSpec::option("--hub", "DOMAIN").about("Hub that hosts the identity"))
+        .opt(site_path())),
+        Leaf::new(
+            ["mycelium", "status"],
+            "mycelium_status",
+            "Show sites, a site, or one of its spores",
         )
-}
-
-fn lineage() -> CommandSpec {
-    Leaf::new(["lineage"], "Trace descendants or ancestors of a spore")
-        .req(ArgSpec::positional("uri", 0, "CMN_URL").about("Spore URI"))
+        .site()
+        .opt(ArgSpec::option("--id", "SPORE_ID").about("Show the site's own spore with this id"))
+        .done(),
+        Leaf::new(
+            ["mycelium", "serve"],
+            "mycelium_serve",
+            "Serve a site on this computer only",
+        )
+        .site()
         .opt(
-            ArgSpec::option_enum("--direction", DIRECTIONS)
-                .value_name("DIRECTION")
-                .about("in for descendants, out for ancestors"),
+            ArgSpec::option("--port", "PORT")
+                .integer_in(0..=i64::from(u16::MAX))
+                .default_integer(8080)
+                .about("TCP port; 0 for any free one"),
         )
-        .opt(synapse())
-        .opt(synapse_token())
-        .opt(
-            ArgSpec::option_i64("--max-depth", "COUNT")
-                .range(0, i64::from(u32::MAX))
-                .default_i64(10)
-                .about("Maximum traversal depth"),
+        .done(),
+        Leaf::new(
+            ["mycelium", "pulse"],
+            "mycelium_pulse",
+            "Send a signed document to a Synapse",
         )
-        .single("lineage", "lineage")
-}
-
-fn search() -> CommandSpec {
-    Leaf::new(["search"], "Search spores through a Synapse")
-        .req(ArgSpec::positional("query", 0, "QUERY").about("Search text"))
-        .opt(synapse())
-        .opt(synapse_token())
-        .opt(ArgSpec::option("--domain", "DOMAIN").about("Filter by publisher domain"))
-        .opt(ArgSpec::option("--license", "SPDX").about("Filter by license"))
-        .opt(ArgSpec::option("--bonds", "RELATION:URI").about("Comma-separated bond filters"))
-        .opt(
-            ArgSpec::option_i64("--limit", "COUNT")
-                .range(0, i64::from(u32::MAX))
-                .default_i64(20)
-                .about("Maximum number of results"),
+        .req(
+            ArgSpec::option("--file", "PATH")
+                .nonempty()
+                .about("cmn.json, mycelium, spore, or taste report"),
         )
-        .single("search", "search")
-}
-
-fn mycelium_root() -> CommandSpec {
-    let leaf = Leaf::new(["mycelium", "root"], "Establish or update a domain site")
-        .opt(ArgSpec::positional("domain", 0, "DOMAIN").about("Domain name"))
-        .opt(ArgSpec::option("--hub", "DOMAIN").about("Hosted taste hub"))
+        .synapse()
+        .done(),
+        CommandSpec::new(["mycelium", "nutrient"]).about("Manage ways to support the site"),
+        Leaf::new(
+            ["mycelium", "nutrient", "add"],
+            "mycelium_nutrient_add",
+            "Add a method, or replace it",
+        )
+        .site()
+        .req(nutrient_type())
+        .group(with, with_values)
+        .done(),
+        Leaf::new(
+            ["mycelium", "nutrient", "remove"],
+            "mycelium_nutrient_remove",
+            "Remove a method",
+        )
+        .site()
+        .req(nutrient_type())
+        .done(),
+        Leaf::new(
+            ["mycelium", "nutrient", "clear"],
+            "mycelium_nutrient_clear",
+            "Remove every method",
+        )
+        .site()
+        .done(),
+        CommandSpec::new(["mycelium", "spore"]).about("Manage the spores a site lists"),
+        Leaf::new(
+            ["mycelium", "spore", "yank"],
+            "mycelium_spore_yank",
+            "Take a spore off the list",
+        )
+        .case("Name the spore by id")
+        .req(by_id())
+        .opt(domain_option("Domain of the site"))
         .opt(site_path())
-        .opt(ArgSpec::option("--name", "NAME").about("Site or author name"))
-        .opt(ArgSpec::option("--synopsis", "TEXT").about("Brief site description"))
-        .opt(ArgSpec::option("--bio", "MARKDOWN").about("Site or author bio"))
-        .opt(ArgSpec::option("--endpoints-base", "URL").about("Base URL for endpoints"));
-    let (command, _, optional, output) = leaf.parts();
-    let common: Vec<String> = optional
-        .iter()
-        .filter(|id| *id != "domain" && *id != "hub" && *id != "endpoints_base")
-        .cloned()
-        .collect();
-    command
-        .combination(
-            Combination::new("mycelium_root_domain")
-                .action("mycelium_root")
-                .about("Create or update an explicitly named domain")
-                .required(["domain"])
-                .optional(
-                    common
-                        .iter()
-                        .cloned()
-                        .chain(std::iter::once("endpoints_base".to_string())),
-                )
-                .output(output.clone()),
+        .opt(purge())
+        .or(
+            Alternative::new("mycelium_spore_yank_hash", "Name the spore by hash")
+                .req(by_hash())
+                .opt(domain_option(""))
+                .opt(site_path())
+                .opt(purge()),
+        ),
+        Leaf::new(
+            ["mycelium", "spore", "unyank"],
+            "mycelium_spore_unyank",
+            "Put a spore whose files are still there back on the list",
         )
-        .combination(
-            Combination::new("mycelium_root_hub")
-                .action("mycelium_root")
-                .about("Create a taste-only identity under a hosted hub")
-                .required(["hub"])
-                .optional(common)
-                .output(output),
-        )
-}
-
-fn mycelium_status() -> CommandSpec {
-    let leaf = Leaf::new(["mycelium", "status"], "Show local site status")
-        .opt(ArgSpec::positional("domain", 0, "DOMAIN").about("Domain name"))
+        .case("Name the spore by id")
+        .req(by_id())
+        .opt(domain_option("Domain of the site"))
         .opt(site_path())
-        .opt(ArgSpec::option("--id", "SPORE_ID").about("Resolve a spore from the inventory"));
-    let (command, _, optional, output) = leaf.parts();
-    let common: Vec<String> = optional
-        .iter()
-        .filter(|id| *id != "domain" && *id != "id")
-        .cloned()
-        .collect();
-    command
-        .combination(
-            Combination::new("mycelium_status_domain")
-                .action("mycelium_status")
-                .about("List sites or show one domain")
-                .optional(
-                    common
-                        .iter()
-                        .cloned()
-                        .chain(std::iter::once("domain".to_string())),
-                )
-                .output(output.clone()),
+        .or(
+            Alternative::new("mycelium_spore_unyank_hash", "Name the spore by hash")
+                .req(by_hash())
+                .opt(domain_option(""))
+                .opt(site_path()),
+        ),
+    ]
+}
+
+fn local_commands() -> Vec<CommandSpec> {
+    let domain = |about: &str| ArgSpec::positional("domain", 0, "DOMAIN").about(about);
+    let key = || ArgSpec::positional("key", 0, "KEY").about("Dotted configuration key");
+    vec![
+        CommandSpec::new(["synapse"]).about("Manage Synapse nodes"),
+        Leaf::new(
+            ["synapse", "discover"],
+            "synapse_discover",
+            "Find other Synapse nodes",
         )
-        .combination(
-            Combination::new("mycelium_status_spore")
-                .action("mycelium_status")
-                .about("Resolve one spore id from one domain")
-                .required(["domain", "id"])
-                .optional(common)
-                .output(output),
+        .opt(
+            ArgSpec::option("--strain", "CMN_URL")
+                .about("Strain that nodes follow, instead of the one cmn.dev lists"),
         )
-}
-
-fn mycelium_serve() -> CommandSpec {
-    Leaf::new(
-        ["mycelium", "serve"],
-        "Serve a local mycelium site over HTTP",
-    )
-    .opt(ArgSpec::positional("domain", 0, "DOMAIN").about("Domain name"))
-    .opt(site_path())
-    .opt(
-        ArgSpec::option_i64("--port", "PORT")
-            .range(0, i64::from(u16::MAX))
-            .default_i64(8080)
-            .about("TCP port"),
-    )
-    .stream()
-    .single("serve", "mycelium_serve")
-}
-
-fn mycelium_nutrient_add() -> CommandSpec {
-    Leaf::new(
-        ["mycelium", "nutrient", "add"],
-        "Add or update one nutrient method",
-    )
-    .req(ArgSpec::positional("domain", 0, "DOMAIN").about("Domain name"))
-    .req(ArgSpec::option("--type", "TYPE").about("Nutrient method type"))
-    .opt(
-        ArgSpec::option("--with", "KEY=VALUE")
-            .repeatable()
-            .about("Nutrient parameter with a JSON value"),
-    )
-    .opt(site_path())
-    .single("add", "mycelium_nutrient_add")
-}
-
-fn mycelium_nutrient_remove() -> CommandSpec {
-    Leaf::new(
-        ["mycelium", "nutrient", "remove"],
-        "Remove one nutrient method",
-    )
-    .req(ArgSpec::positional("domain", 0, "DOMAIN").about("Domain name"))
-    .req(ArgSpec::option("--type", "TYPE").about("Nutrient method type"))
-    .opt(site_path())
-    .single("remove", "mycelium_nutrient_remove")
-}
-
-fn mycelium_nutrient_clear() -> CommandSpec {
-    Leaf::new(
-        ["mycelium", "nutrient", "clear"],
-        "Remove every nutrient method",
-    )
-    .req(ArgSpec::positional("domain", 0, "DOMAIN").about("Domain name"))
-    .opt(site_path())
-    .single("clear", "mycelium_nutrient_clear")
-}
-
-fn mycelium_spore_yank() -> CommandSpec {
-    Leaf::new(
-        ["mycelium", "spore", "yank"],
-        "Delist a spore while retaining published bytes",
-    )
-    .req(ArgSpec::option("--id", "SPORE_ID").about("Spore id to delist"))
-    .opt(ArgSpec::option("--domain", "DOMAIN").about("Domain used to locate the site"))
-    .opt(site_path())
-    .opt(ArgSpec::flag("--purge").about("Delete the published manifest and archive too"))
-    .single("yank", "mycelium_spore_yank")
-}
-
-fn mycelium_spore_unyank() -> CommandSpec {
-    Leaf::new(
-        ["mycelium", "spore", "unyank"],
-        "Restore a delisted spore from its retained manifest",
-    )
-    .req(ArgSpec::option("--id", "SPORE_ID").about("Spore id to restore"))
-    .opt(ArgSpec::option("--domain", "DOMAIN").about("Domain used to locate the site"))
-    .opt(site_path())
-    .single("unyank", "mycelium_spore_unyank")
-}
-
-fn mycelium_pulse() -> CommandSpec {
-    Leaf::new(["mycelium", "pulse"], "Send a signed mycelium to a Synapse")
-        .req(ArgSpec::option("--file", "PATH").about("Signed mycelium JSON file"))
-        .opt(synapse())
-        .opt(synapse_token())
-        .single("pulse", "mycelium_pulse")
-}
-
-fn synapse_discover() -> CommandSpec {
-    Leaf::new(["synapse", "discover"], "Discover Synapse instances")
-        .opt(synapse())
-        .opt(synapse_token())
-        .single("discover", "synapse_discover")
-}
-
-fn synapse_list() -> CommandSpec {
-    Leaf::new(["synapse", "list"], "List configured Synapse nodes").single("list", "synapse_list")
-}
-
-fn synapse_health() -> CommandSpec {
-    Leaf::new(["synapse", "health"], "Check one Synapse instance")
-        .opt(ArgSpec::positional("synapse", 0, "DOMAIN_OR_URL").about("Synapse domain or URL"))
-        .opt(synapse_token())
-        .single("health", "synapse_health")
-}
-
-fn synapse_add() -> CommandSpec {
-    Leaf::new(["synapse", "add"], "Add a Synapse node")
-        .req(ArgSpec::positional("url", 0, "URL").about("Synapse URL"))
-        .single("add", "synapse_add")
-}
-
-fn synapse_remove() -> CommandSpec {
-    Leaf::new(["synapse", "remove"], "Remove a Synapse node")
-        .req(ArgSpec::positional("domain", 0, "DOMAIN").about("Synapse domain"))
-        .single("remove", "synapse_remove")
-}
-
-fn synapse_use() -> CommandSpec {
-    Leaf::new(["synapse", "use"], "Select the default Synapse node")
-        .req(ArgSpec::positional("domain", 0, "DOMAIN").about("Synapse domain"))
-        .single("use", "synapse_use")
-}
-
-fn synapse_config() -> CommandSpec {
-    Leaf::new(
-        ["synapse", "config"],
-        "Configure credentials for one Synapse",
-    )
-    .req(ArgSpec::positional("domain", 0, "DOMAIN").about("Synapse domain"))
-    .opt(ArgSpec::option("--token-secret", "TOKEN").about("Token, or an empty string to clear"))
-    .single("config", "synapse_config")
-}
-
-fn cache_list() -> CommandSpec {
-    Leaf::new(["cache", "list"], "List cached spores").single("list", "cache_list")
-}
-
-fn cache_clean() -> CommandSpec {
-    Leaf::new(["cache", "clean"], "Remove old or all cached items")
-        .opt(ArgSpec::flag("--all").about("Remove every cached item"))
-        .single("clean", "cache_clean")
-}
-
-fn cache_path() -> CommandSpec {
-    Leaf::new(["cache", "path"], "Show a cached spore's filesystem path")
-        .req(ArgSpec::positional("uri", 0, "CMN_URL").about("Spore URI"))
-        .single("path", "cache_path")
-}
-
-fn config_list() -> CommandSpec {
-    Leaf::new(["config", "list"], "Show merged Hypha configuration").single("list", "config_list")
-}
-
-fn config_set() -> CommandSpec {
-    Leaf::new(["config", "set"], "Set one dotted configuration key")
-        .req(ArgSpec::positional("key", 0, "KEY").about("Dotted configuration path"))
-        .req(ArgSpec::positional("value", 1, "VALUE").about("Value to store"))
-        .single("set", "config_set")
+        .synapse()
+        .done(),
+        Leaf::new(["synapse", "list"], "synapse_list", "List configured nodes").done(),
+        Leaf::new(
+            ["synapse", "health"],
+            "synapse_health",
+            "Ask a node what it is and offers",
+        )
+        .synapse()
+        .done(),
+        Leaf::new(["synapse", "add"], "synapse_add", "Add a node")
+            .req(ArgSpec::positional("url", 0, "URL").about("URL of the node"))
+            .done(),
+        Leaf::new(["synapse", "remove"], "synapse_remove", "Remove a node")
+            .req(domain("Domain of the node"))
+            .done(),
+        Leaf::new(["synapse", "use"], "synapse_use", "Make a node the default")
+            .req(domain("Domain of the node"))
+            .done(),
+        Leaf::new(
+            ["synapse", "config"],
+            "synapse_config",
+            "Store or remove the token of a node",
+        )
+        .case("Store a token")
+        .req(domain("Domain of the node"))
+        .secret(&token(), true)
+        .or(
+            Alternative::new("synapse_config_clear", "Remove the stored token")
+                .req(domain(""))
+                .req(ArgSpec::flag("--clear-token").about("Remove the stored token")),
+        ),
+        CommandSpec::new(["credential"]).about("Manage tokens for restricted content"),
+        Leaf::new(
+            ["credential", "list"],
+            "credential_list",
+            "List domains with a stored token",
+        )
+        .done(),
+        Leaf::new(
+            ["credential", "set"],
+            "credential_set",
+            "Store the token that a domain asks for; it is sent to that domain only",
+        )
+        .req(domain("Domain that hosts the content"))
+        .secret(&token(), true)
+        .done(),
+        Leaf::new(
+            ["credential", "remove"],
+            "credential_remove",
+            "Remove a stored token",
+        )
+        .req(domain("Domain that hosts the content"))
+        .done(),
+        CommandSpec::new(["trust"]).about("Manage what is remembered about domains"),
+        Leaf::new(
+            ["trust", "list"],
+            "trust_list",
+            "List known domains and their keys",
+        )
+        .done(),
+        Leaf::new(
+            ["trust", "forget"],
+            "trust_forget",
+            "Trust the next state of a domain as if it were new; ask its owner first",
+        )
+        .req(domain("Domain to forget"))
+        .done(),
+        CommandSpec::new(["cache"]).about("Manage fetched content"),
+        Leaf::new(["cache", "list"], "cache_list", "List cached spores").done(),
+        Leaf::new(
+            ["cache", "clean"],
+            "cache_clean",
+            "Remove cached content; trust and verdicts stay",
+        )
+        .case("Remove everything")
+        .req(ArgSpec::flag("--all").about("Remove everything"))
+        .or(
+            Alternative::new("cache_clean_old", "Remove what was not used for some time").req(
+                ArgSpec::option("--older-than-days", "DAYS")
+                    .integer_in(1..=36_500)
+                    .about("Remove what was not used for this long"),
+            ),
+        ),
+        Leaf::new(
+            ["cache", "path"],
+            "cache_path",
+            "Show where a reviewed spore is",
+        )
+        .req(uri("Spore"))
+        .done(),
+        CommandSpec::new(["config"]).about("Manage the configuration"),
+        Leaf::new(
+            ["config", "list"],
+            "config_list",
+            "Show the effective configuration",
+        )
+        .done(),
+        Leaf::new(["config", "set"], "config_set", "Set a key")
+            .req(key())
+            .req(ArgSpec::positional("value", 1, "VALUE").about("Value to store"))
+            .done(),
+        Leaf::new(
+            ["config", "unset"],
+            "config_unset",
+            "Return a key to its default",
+        )
+        .req(key())
+        .done(),
+    ]
 }
 
 /// The diagnostic categories every command may emit.
@@ -759,7 +811,7 @@ fn log_arg() -> ArgSpec {
 
 /// The shared skill verbs, plus the `--log` every Hypha command takes.
 fn skill_commands() -> Vec<CommandSpec> {
-    agent_first_data::skill::skill_cli_commands(&crate::skill_admin::SPEC, &finite())
+    agent_first_data::skill::skill_cli_commands(&crate::skill_admin::SPEC, &protocol_output())
         .into_iter()
         .map(|command| {
             if command.combinations.is_empty() {

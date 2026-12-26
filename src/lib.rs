@@ -1,29 +1,32 @@
+//! The library behind the `hypha` command.
+//!
+//! Every operation returns a value to print or a [`HyphaError`]; only [`cli`] and [`api`]
+//! know about output.
+
 pub mod api;
 pub mod auth;
 pub mod cache;
 pub mod cli;
 pub mod config;
+pub mod content;
 mod env;
-pub mod git;
+pub mod error;
+mod files;
+mod git;
 pub mod mycelium;
-pub mod output;
+pub mod scan;
+pub mod session;
 pub mod sink;
 pub mod site;
 pub mod skill_admin;
 pub mod spore;
+pub mod state;
 pub mod synapse;
 mod time;
-pub mod tree;
+pub mod trust;
 pub mod visitor;
+pub mod workdir;
 
-pub use output::{
-    AbsorbOutput, AbsorbSourceInfo, BondCleanOutput, BondOutput, BondResult, BondStatusOutput,
-    BondStatusRef, BondTasteRef, BondTasteRequired, BondedRef, BondsOutput, GrowOutput,
-    LineageNode, SearchOutput, SearchResult, SenseOutput, SpawnOutput, TasteDownloadOutput,
-    TasteOutput, TasteRecordOutput, TasteVerdict,
-};
-pub use sink::{AfDataSink, EventSink, HyphaError, HyphaEvent, NoopSink};
-pub use visitor::{
-    absorb, bond_fetch, check_taste, grow, lineage_in, lineage_out, search, search_with_bond,
-    sense, sense_with_id, spawn, taste, verify_content_hash,
-};
+pub use error::{ErrorCode, HyphaError, Result};
+pub use session::Session;
+pub use sink::{AfDataSink, EventSink, HyphaEvent, NoopSink};

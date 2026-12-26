@@ -1,83 +1,49 @@
-use std::fs;
-use std::path::PathBuf;
+//! A site: a domain's signing key and the public files its web server serves.
 
-pub fn validate_site_domain_path(domain: &str) -> Result<(), crate::sink::HyphaError> {
-    use crate::sink::HyphaError;
-    if domain.is_empty() {
-        return Err(HyphaError::new(
-            "invalid_domain",
-            "Domain must not be empty",
-        ));
-    }
-    if domain.chars().any(|c| c.is_control()) {
-        return Err(HyphaError::new(
-            "invalid_domain",
-            format!("Invalid domain '{}': contains control characters", domain),
-        ));
-    }
+mod publish;
 
-    let mut components = std::path::Path::new(domain).components();
-    let single_normal_component =
-        matches!(components.next(), Some(std::path::Component::Normal(_)))
-            && components.next().is_none();
-    if !single_normal_component {
-        return Err(HyphaError::new(
-            "invalid_domain",
-            format!("Invalid domain '{}': must be a single path segment", domain),
-        ));
-    }
+use std::path::{Path, PathBuf};
 
-    Ok(())
-}
+use substrate::{
+    CheckedCapsule, CmnUri, Core, Document, Domain, Hash, Mycelium, Signed, Spore, VerifiedDomain,
+    parse_json,
+};
 
-/// Get the CMN base directory (~/.cmn or CMN_HOME)
-pub fn get_cmn_home() -> PathBuf {
-    if let Ok(home) = crate::env::var("CMN_HOME") {
-        PathBuf::from(home)
-    } else {
-        dirs::home_dir()
+pub use publish::Publication;
+
+use crate::config::HyphaConfig;
+use crate::error::{ErrorCode, HyphaError, Result};
+
+/// The CMN base directory: `CMN_HOME`, else `~/.cmn`.
+pub fn cmn_home() -> PathBuf {
+    match crate::env::var("CMN_HOME") {
+        Ok(home) if !home.is_empty() => PathBuf::from(home),
+        _ => dirs::home_dir()
             .unwrap_or_else(|| PathBuf::from("."))
-            .join(".cmn")
+            .join(".cmn"),
     }
 }
 
-/// Get the base directory for all mycelium sites
-pub fn get_sites_dir() -> PathBuf {
-    get_cmn_home().join("mycelium")
+fn sites_dir() -> PathBuf {
+    cmn_home().join("mycelium")
 }
 
-/// Get the directory for a specific domain
-pub fn get_site_dir(domain: &str) -> PathBuf {
-    get_sites_dir().join(domain)
-}
-
-/// Site directory structure
+/// Where the files of a site are.
+#[derive(Debug, Clone)]
 pub struct SiteDir {
     pub root: PathBuf,
+    /// Never served.
     pub keys: PathBuf,
+    /// The root of the web server.
     pub public: PathBuf,
 }
 
 impl SiteDir {
-    /// Create SiteDir with default path (~/.cmn/mycelium/<domain>)
-    pub fn new(domain: &str) -> Self {
-        Self::with_path(get_site_dir(domain))
-    }
-
-    /// Create SiteDir with custom path
-    pub fn with_path(root: PathBuf) -> Self {
+    pub fn new(root: PathBuf) -> Self {
         Self {
             keys: root.join("keys"),
             public: root.join("public"),
             root,
-        }
-    }
-
-    /// Create SiteDir from domain and optional custom path
-    pub fn from_args(domain: &str, custom_path: Option<&str>) -> Self {
-        match custom_path {
-            Some(path) => Self::with_path(PathBuf::from(path)),
-            None => Self::new(domain),
         }
     }
 
@@ -93,106 +59,201 @@ impl SiteDir {
         self.public.join(".well-known").join("cmn.json")
     }
 
-    pub fn cmn_protocol_dir(&self) -> PathBuf {
-        self.public.join("cmn")
+    fn object_path(&self, kind: &str, name: &str) -> PathBuf {
+        self.public.join("cmn").join(kind).join(name)
     }
 
-    pub fn mycelium_dir(&self) -> PathBuf {
-        self.cmn_protocol_dir().join("mycelium")
+    pub fn mycelium_path(&self, hash: &Hash) -> PathBuf {
+        self.object_path("mycelium", &format!("{hash}.json"))
     }
 
-    pub fn spores_dir(&self) -> PathBuf {
-        self.cmn_protocol_dir().join("spore")
+    pub fn spore_path(&self, hash: &Hash) -> PathBuf {
+        self.object_path("spore", &format!("{hash}.json"))
     }
 
-    pub fn archive_dir(&self) -> PathBuf {
-        self.cmn_protocol_dir().join("archive")
+    pub fn archive_path(&self, hash: &Hash) -> PathBuf {
+        self.object_path("archive", &format!("{hash}.tar.zst"))
     }
 
-    pub fn taste_dir(&self) -> PathBuf {
-        self.cmn_protocol_dir().join("taste")
+    pub fn tree_path(&self, hash: &Hash) -> PathBuf {
+        self.object_path("tree", &format!("{hash}.json"))
     }
 
-    pub fn exists(&self) -> bool {
-        self.root.exists()
+    /// The expanded files of a spore, for web servers without a blob mapping.
+    pub fn tree_files_path(&self, hash: &Hash) -> PathBuf {
+        self.object_path("tree", hash)
     }
 
-    pub fn create_dirs(&self) -> anyhow::Result<()> {
-        fs::create_dir_all(&self.keys)?;
-        // Restrict keys dir to owner-only access
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&self.keys, fs::Permissions::from_mode(0o700))?;
-        }
-        fs::create_dir_all(&self.public)?;
-        fs::create_dir_all(self.mycelium_dir())?;
-        fs::create_dir_all(self.spores_dir())?;
-        fs::create_dir_all(self.archive_dir())?;
-        fs::create_dir_all(self.taste_dir())?;
-        Ok(())
+    pub fn blob_path(&self, hash: &Hash) -> PathBuf {
+        self.object_path("blob", hash)
     }
 
-    /// Full endpoint URL templates for cmn.json capsule entries
-    pub fn endpoints(base_url: &str) -> Vec<substrate::model::CmnEndpoint> {
-        vec![
-            substrate::model::CmnEndpoint {
-                kind: "mycelium".to_string(),
-                url: format!("{}/cmn/mycelium/{{hash}}.json", base_url),
-                hash: String::new(),
-                hashes: vec![],
-                format: None,
-                delta_url: None,
-            },
-            substrate::model::CmnEndpoint {
-                kind: "spore".to_string(),
-                url: format!("{}/cmn/spore/{{hash}}.json", base_url),
-                hash: String::new(),
-                hashes: vec![],
-                format: None,
-                delta_url: None,
-            },
-            substrate::model::CmnEndpoint {
-                kind: "archive".to_string(),
-                url: format!("{}/cmn/archive/{{hash}}.tar.zst", base_url),
-                hash: String::new(),
-                hashes: vec![],
-                format: Some("tar+zstd".to_string()),
-                delta_url: Some(format!(
-                    "{}/cmn/archive/{{hash}}.from.{{old_hash}}.tar.zst",
-                    base_url
-                )),
-            },
-            substrate::model::CmnEndpoint {
-                kind: "taste".to_string(),
-                url: format!("{}/cmn/taste/{{hash}}.json", base_url),
-                hash: String::new(),
-                hashes: vec![],
-                format: None,
-                delta_url: None,
-            },
-        ]
+    pub fn taste_path(&self, hash: &Hash) -> PathBuf {
+        self.object_path("taste", &format!("{hash}.json"))
     }
 }
 
-/// List all configured domains
-pub fn list_domains() -> Vec<String> {
-    let sites_dir = get_sites_dir();
-    let mut domains = Vec::new();
+/// A site and the domain it publishes for.
+#[derive(Debug, Clone)]
+pub struct Site {
+    pub domain: Domain,
+    pub dir: SiteDir,
+}
 
-    if let Ok(entries) = fs::read_dir(&sites_dir) {
-        for entry in entries.flatten() {
-            if entry.path().is_dir()
-                && let Some(name) = entry.file_name().to_str()
-            {
-                // Check if it has keys
-                let site = SiteDir::new(name);
-                if site.private_key_path().exists() {
-                    domains.push(name.to_string());
-                }
-            }
+impl Site {
+    pub fn new(domain: Domain, site_path: Option<&str>) -> Self {
+        let root = match site_path {
+            Some(path) => PathBuf::from(path),
+            None => sites_dir().join(domain.as_str()),
+        };
+        Self {
+            domain,
+            dir: SiteDir::new(root),
         }
     }
 
+    /// Find the site a command means: the domain given, else `defaults.domain`, else the
+    /// domain of the site at `site_path`, else the only site there is.
+    pub fn select(
+        config: &HyphaConfig,
+        domain: Option<&str>,
+        site_path: Option<&str>,
+    ) -> Result<Self> {
+        if let Some(domain) = domain {
+            return Ok(Self::new(Domain::parse(domain)?, site_path));
+        }
+        if let Some(path) = site_path {
+            let dir = SiteDir::new(PathBuf::from(path));
+            let raw = read_json(&dir.cmn_json_path())?.ok_or_else(|| no_site(&dir))?;
+            let named = raw
+                .pointer("/core/domain")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            return Ok(Self {
+                domain: Domain::parse(named)?,
+                dir,
+            });
+        }
+        if let Some(domain) = &config.defaults.domain {
+            return Ok(Self::new(Domain::parse(domain)?, None));
+        }
+        let mut domains = list_domains();
+        match (domains.pop(), domains.is_empty()) {
+            (Some(domain), true) => Ok(Self::new(domain, None)),
+            (Some(_), false) => Err(HyphaError::with_hint(
+                ErrorCode::SiteAmbiguous,
+                "there are several sites",
+                "pass a domain, or run: hypha config set defaults.domain DOMAIN",
+            )),
+            (None, _) => Err(HyphaError::with_hint(
+                ErrorCode::DomainRequired,
+                "there is no site",
+                "run: hypha mycelium root DOMAIN",
+            )),
+        }
+    }
+
+    /// The signed `cmn.json` of the site, if it has one.
+    pub fn entry(&self) -> Result<Option<VerifiedDomain>> {
+        let path = self.dir.cmn_json_path();
+        read_json(&path)?
+            .map(|raw| {
+                VerifiedDomain::verify(raw, &self.domain)
+                    .map_err(|e| HyphaError::from(e).context(path.display()))
+            })
+            .transpose()
+    }
+
+    /// The signed `cmn.json`. A site without one cannot publish yet.
+    pub fn require_entry(&self) -> Result<VerifiedDomain> {
+        self.entry()?.ok_or_else(|| no_site(&self.dir))
+    }
+
+    /// The mycelium that `cmn.json` names.
+    pub fn mycelium(&self, entry: &VerifiedDomain) -> Result<Option<Signed<Mycelium>>> {
+        let Some(hash) = entry.core().mycelium_hash() else {
+            return Ok(None);
+        };
+        let uri = CmnUri::mycelium(self.domain.clone(), hash.clone());
+        self.document(&self.dir.mycelium_path(hash), &uri)?
+            .map(Some)
+            .ok_or_else(|| {
+                HyphaError::new(
+                    ErrorCode::SiteInvalid,
+                    format!(
+                        "cmn.json names mycelium {hash}, which is not at {}",
+                        self.dir.mycelium_path(hash).display()
+                    ),
+                )
+            })
+    }
+
+    /// A spore this site hosts, listed or not.
+    pub fn spore(&self, hash: &Hash) -> Result<Option<Signed<Spore>>> {
+        let uri = CmnUri::spore(self.domain.clone(), hash.clone());
+        self.document(&self.dir.spore_path(hash), &uri)
+    }
+
+    /// The site's newest listed spore with this id that its own domain authored.
+    /// Replicates of others may carry the same id.
+    pub fn listed_spore(&self, mycelium: &Mycelium, id: &str) -> Result<Option<Signed<Spore>>> {
+        let mut found: Option<Signed<Spore>> = None;
+        for entry in &mycelium.core().spores {
+            if entry.id.as_deref() != Some(id) {
+                continue;
+            }
+            let Some(spore) = self.spore(&entry.hash)? else {
+                continue;
+            };
+            let newer = found.as_ref().is_none_or(|other| {
+                spore.core().updated_at_epoch_ms > other.core().updated_at_epoch_ms
+            });
+            if spore.core().domain == self.domain && newer {
+                found = Some(spore);
+            }
+        }
+        Ok(found)
+    }
+
+    /// Read a document the site published. Its hash and author signature are checked.
+    fn document<C: Core>(&self, path: &Path, uri: &CmnUri) -> Result<Option<Signed<Document<C>>>> {
+        read_json(path)?
+            .map(|raw| {
+                CheckedCapsule::check(raw, Some(uri))
+                    .map(|checked| checked.document().clone())
+                    .map_err(|e| {
+                        HyphaError::new(ErrorCode::SiteInvalid, e.to_string())
+                            .context(path.display())
+                    })
+            })
+            .transpose()
+    }
+}
+
+fn no_site(dir: &SiteDir) -> HyphaError {
+    HyphaError::with_hint(
+        ErrorCode::SiteNotFound,
+        format!("no signed cmn.json at {}", dir.cmn_json_path().display()),
+        "run: hypha mycelium root DOMAIN",
+    )
+}
+
+/// Read a JSON file that may be absent.
+pub(crate) fn read_json(path: &Path) -> Result<Option<serde_json::Value>> {
+    crate::files::read_optional(path)?
+        .map(|bytes| parse_json(&bytes).map_err(|e| HyphaError::from(e).context(path.display())))
+        .transpose()
+}
+
+/// Domains with a signing key below `$CMN_HOME/mycelium`.
+pub fn list_domains() -> Vec<Domain> {
+    let mut domains: Vec<Domain> = std::fs::read_dir(sites_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| SiteDir::new(entry.path()).private_key_path().is_file())
+        .filter_map(|entry| Domain::parse(entry.file_name().to_str()?).ok())
+        .collect();
+    domains.sort_by(|a, b| a.as_str().cmp(b.as_str()));
     domains
 }

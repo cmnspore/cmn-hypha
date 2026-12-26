@@ -1,43 +1,39 @@
 {
   "$schema": "https://cmn.dev/schemas/v1/spore-core.json",
+  "cmn": "v1/spore-core",
   "id": "cmn-hypha",
-  "name": "CMN Hypha",
-  "version": "0.5.2",
   "domain": "cmn.dev",
-  "key": "ed25519.7BmCWmBb2YeUWR7pmHvwAvi9wRm96VpZsJvZFSTfc2Uu",
+  "name": "CMN Hypha",
+  "version": "0.6.0",
   "synopsis": "The reference CMN client CLI — release spores, query synapses, resolve bonds, and manage your local mycelium.",
   "intent": [
-    "Provide the reference CMN client: release signed spore manifests, query Synapse indexers for discovery, resolve bond URIs, verify content hashes, and manage the local development workflow",
-    "Enable any developer to publish, discover, and consume spores from the command line — the primary interface for interacting with the CMN network"
+    "Provide the reference CMN client: release signed spores, query Synapse indexers for discovery, resolve bonds, verify content, and manage the local workflow",
+    "Enable anyone to publish, discover, and take spores from the command line — the primary interface to the CMN network"
   ],
   "license": "MIT",
   "mutations": [
-    "Upgrade to agent-first-data 0.43.0 and move the CLI entry onto its new argument resolution and error model",
-    "Take the skill status/install/uninstall verbs from afdata: the workspace scope is now spelled --scope workspace (was project) and hermes is a supported target",
-    "Upgrade walkdir to 3.1"
+    "Implement the final v1 protocol: bare signed cmn.json, tree_blake3_nfc, declared size, access, and replicable",
+    "Deliver content as archive or as tree with one file per content hash; fetch only missing or selected files; remove git and delta distributions",
+    "Verify the whole content before any file reaches a project, and confirm the keys of author and host for every document",
+    "Keep trust and verdicts in a separate state directory that clearing the cache never touches; a verdict follows the content to other hosts",
+    "Make release repeatable: unchanged content returns the published URI, and nothing is written to the source",
+    "Make grow take an explicit target; remove the search for a latest version",
+    "Establish a complete, signed site with mycelium root alone",
+    "Add credentials per domain, proxies for .onion and .i2p, config unset, trust list and forget, and absorb --clean",
+    "Replace KEY=VALUE arguments by pairs, take tokens only from variables, files, or a prompt, and close the set of error codes"
   ],
   "bonds": [
     {
       "relation": "depends_on",
-      "uri": "cmn://cmn.dev/b3.9UPrph5wpcXTHjuT4nzMUPdBsfe1sG1F9Co8wLhnky4M",
+      "uri": "cmn://cmn.dev/b3.E386tVpmB5nXih2Vy53izTTcUgYzjyg5SRWhjVuyhQ2y",
       "id": "cmn-spec",
       "reason": "Implements the CMN protocol specification — reference client CLI"
     },
     {
       "relation": "depends_on",
-      "uri": "cmn://agentfirstkit.com/b3.BdWPfSre93995vEEHwzsefavnYQyG1fwSFCrkfCrDF25",
+      "uri": "cmn://agentfirstkit.com/b3.6yKysjHz4j4eM5kDDKHXZPBwvGYyMu84U6ARtY9bxmfm",
       "id": "agent-first-data",
       "reason": "All CLI output and protocol fields use Agent-First Data suffix conventions"
     }
-  ],
-  "tree": {
-    "algorithm": "blob_tree_blake3_nfc",
-    "exclude_names": [
-      ".git",
-      ".cmn"
-    ],
-    "follow_rules": [
-      ".gitignore"
-    ]
-  }
+  ]
 }

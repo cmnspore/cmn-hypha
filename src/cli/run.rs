@@ -1,21 +1,26 @@
+use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
-use crate::api::Output;
-use crate::{cache, config, mycelium, skill_admin, spore, synapse, visitor};
+use agent_first_data::cli::ValueSource;
+use agent_first_data::secret::SecretString;
+use serde::Serialize;
+use serde_json::Value;
+use substrate::{Access, CmnUri, Domain, SporeDist};
 
 use super::*;
+use crate::api::{OutSink, Output};
+use crate::content::Selection;
+use crate::error::{ErrorCode, HyphaError, Result};
+use crate::session::Session;
+use crate::site::Site;
+use crate::workdir::current_dir;
+use crate::{config, mycelium, skill_admin, spore, synapse, trust, visitor};
 
-fn build_runtime(out: &Output) -> Result<tokio::runtime::Runtime, ExitCode> {
-    tokio::runtime::Runtime::new().map_err(|e| {
-        out.error_hint(
-            "runtime_init_failed",
-            &format!("Failed to create async runtime: {e}"),
-            Some("retry the command; if it repeats, check available system resources"),
-        )
-    })
-}
+/// `hatch bond sync --check` found a difference. Neither success nor a failure to check.
+const DRIFT_EXIT_CODE: u8 = 7;
 
-fn emit_startup(out: &Output, cli: &Cli, log: &agent_first_data::LogFilters) {
+fn emit_startup(out: &Output, cli: &Cli, log: &agent_first_data::cli::LogFilters) {
     if log.enabled("startup") {
         let mut args = match serde_json::to_value(&cli.command) {
             Ok(args) => args,
@@ -54,351 +59,398 @@ fn emit_startup(out: &Output, cli: &Cli, log: &agent_first_data::LogFilters) {
     }
 }
 
+fn secret(source: Option<ValueSource>) -> Result<Option<SecretString>> {
+    source.as_ref().map(read_secret).transpose()
+}
+
+/// Read a token. Editors and `echo` end a file with a line break that is not part of it.
+fn read_secret(source: &ValueSource) -> Result<SecretString> {
+    let secret = source
+        .read_secret()
+        .map_err(|e| HyphaError::new(ErrorCode::CredentialUnreadable, e.to_string()))?;
+    let text = secret.expose_secret();
+    let token = text.strip_suffix('\n').unwrap_or(text);
+    Ok(SecretString::new(token.strip_suffix('\r').unwrap_or(token)))
+}
+
+fn select(site: &SiteArgs) -> Result<Site> {
+    let config = config::HyphaConfig::load()?;
+    Site::select(&config, site.domain.as_deref(), site.site_path.as_deref())
+}
+
+/// The text of a file, or of standard input for `-`.
+fn read_input(path: &str) -> Result<String> {
+    if path == "-" {
+        return Ok(std::io::read_to_string(std::io::stdin())?);
+    }
+    let path = PathBuf::from(path);
+    std::fs::read_to_string(&path).map_err(|e| HyphaError::io(&path, e))
+}
+
+fn value(result: impl Serialize) -> Result<Value> {
+    Ok(serde_json::to_value(result)?)
+}
+
 /// Run a resolved command. `emitter` is the one the CLI lifecycle built for
 /// the plan, used by verbs that write through it; the rest write through an
 /// [`Output`] on the same plan.
-pub fn execute(cli: Cli, emitter: &mut agent_first_data::ProcessEmitter) -> ExitCode {
-    let log = agent_first_data::cli_parse_log_filters(&cli.log);
+pub fn execute(cli: Cli, emitter: &mut agent_first_data::cli::ProcessEmitter) -> ExitCode {
+    let log = agent_first_data::cli::LogFilters::new(&cli.log);
     let out = Output::with_output_to(cli.output, cli.output_to);
     emit_startup(&out, &cli, &log);
 
-    let rt = match build_runtime(&out) {
-        Ok(rt) => rt,
-        Err(code) => return code,
-    };
-
     match cli.command {
-        Commands::Sense { uri, id } => {
-            rt.block_on(visitor::handle_sense(&out, &uri, id.as_deref()))
+        Command::Skill { request, .. } => skill_admin::handle_skill(&request, emitter),
+        Command::HatchBondSync {
+            relation,
+            spec,
+            domain,
+            sites,
+            check,
+        } => match bond_sync(relation, &spec, domain, sites, check) {
+            Ok(outcome) if outcome.drift => out.ok_with_code(outcome.result, DRIFT_EXIT_CODE),
+            outcome => out.finish_with(outcome.map(|outcome| outcome.result)),
+        },
+        command => {
+            let outcome = tokio::runtime::Runtime::new()
+                .map_err(|e| HyphaError::new(ErrorCode::Internal, format!("async runtime: {e}")))
+                .and_then(|runtime| runtime.block_on(run(&out, command)));
+            out.finish_with(outcome)
         }
+    }
+}
 
-        Commands::Taste {
-            uri,
+fn bond_sync(
+    relation: substrate::BondRelation,
+    spec: &str,
+    domain: Option<String>,
+    sites: Vec<(String, String)>,
+    check: bool,
+) -> Result<spore::BondSyncOutcome> {
+    let default = config::HyphaConfig::load()?.defaults.domain;
+    let request = spore::BondSync {
+        relation,
+        spec: read_input(spec)?,
+        domain: domain
+            .or(default)
+            .as_deref()
+            .map(Domain::parse)
+            .transpose()?,
+        sites: sites
+            .into_iter()
+            .map(|(domain, path)| Ok((Domain::parse(&domain)?, path)))
+            .collect::<Result<_>>()?,
+        check,
+    };
+    spore::bond_sync(&current_dir()?, request)
+}
+
+async fn run(out: &Output, command: Command) -> Result<Value> {
+    let sink = OutSink(out);
+    let session = || Session::open(&sink);
+    match command {
+        Command::Sense { cmn_url, id } => {
+            visitor::sense(&session()?, &cmn_url, id.as_deref()).await
+        }
+        Command::TasteReview {
+            cmn_url,
+            paths,
+            max_file_size_bytes,
+            synapse,
+        } => {
+            let request = visitor::ReviewTaste {
+                uri: &cmn_url,
+                selection: Selection::new(&paths, max_file_size_bytes)?,
+                synapse: synapse.selector.as_deref(),
+                synapse_token: secret(synapse.token)?,
+            };
+            visitor::review_taste(&session()?, request).await
+        }
+        Command::TasteRecord {
+            cmn_url,
             verdict,
             notes,
-            synapse,
-            synapse_token_secret,
             domain,
-        } => rt.block_on(visitor::handle_taste(
-            &out,
-            &uri,
-            verdict,
-            notes.as_deref(),
-            synapse.as_deref(),
-            synapse_token_secret.as_deref(),
-            domain.as_deref(),
-        )),
-
-        Commands::Spawn {
-            uri,
-            directory,
-            vcs,
-            dist,
-            bond,
-        } => rt.block_on(visitor::handle_spawn(
-            &out,
-            &uri,
-            directory.as_deref(),
-            vcs.map(|v| v.as_str()),
-            dist.map(|d| d.as_str()),
-            bond,
-        )),
-
-        Commands::Grow {
-            dist,
             synapse,
-            synapse_token_secret,
-            bond,
-        } => rt.block_on(visitor::handle_grow(
-            &out,
-            None,
-            dist.map(|d| d.as_str()),
-            bond,
-            synapse.as_deref(),
-            synapse_token_secret.as_deref(),
-        )),
-
-        Commands::Absorb {
-            uris,
-            discover,
-            synapse,
-            synapse_token_secret,
-            max_depth,
-        } => rt.block_on(visitor::handle_absorb(
-            &out,
-            uris,
-            discover,
-            synapse.as_deref(),
-            synapse_token_secret.as_deref(),
-            max_depth,
-        )),
-
-        Commands::Bond { clean, status } => {
-            rt.block_on(visitor::handle_bond_fetch(&out, clean, status))
+        } => {
+            let request = visitor::RecordTaste {
+                uri: &cmn_url,
+                verdict,
+                notes,
+                domain: domain.as_deref(),
+                synapse: synapse.selector.as_deref(),
+                synapse_token: secret(synapse.token)?,
+            };
+            visitor::record_taste(&session()?, request).await
         }
-
-        Commands::Replicate {
-            uris,
-            refs,
+        Command::Spawn {
+            cmn_url,
+            directory,
+            git,
+            bond,
+        } => {
+            let request = visitor::Spawn {
+                uri: &cmn_url,
+                directory: directory.as_deref(),
+                git,
+                bond,
+            };
+            visitor::spawn(&session()?, request).await
+        }
+        Command::Grow { cmn_url, bond } => {
+            visitor::grow(&session()?, &current_dir()?, &cmn_url, bond).await
+        }
+        Command::Absorb { cmn_urls } => {
+            visitor::absorb(&session()?, &current_dir()?, &cmn_urls).await
+        }
+        Command::AbsorbDiscover { max_depth, synapse } => {
+            let (session, dir) = (session()?, current_dir()?);
+            let found = visitor::discover_descendants(
+                &session,
+                &dir,
+                synapse.selector.as_deref(),
+                secret(synapse.token)?,
+                max_depth,
+            )
+            .await?;
+            visitor::absorb(&session, &dir, &found).await
+        }
+        Command::AbsorbClean => visitor::clean_absorbed(&current_dir()?),
+        Command::Bond => visitor::bond(&session()?, &current_dir()?).await,
+        Command::BondStatus => visitor::bond_status(&current_dir()?),
+        Command::BondClean => visitor::bond_clean(&current_dir()?),
+        Command::Lineage {
+            cmn_url,
+            direction,
+            relations,
+            max_depth,
+            synapse,
+        } => {
+            let request = visitor::Lineage {
+                uri: &cmn_url,
+                direction,
+                relations,
+                max_depth,
+                synapse: synapse.selector.as_deref(),
+                synapse_token: secret(synapse.token)?,
+            };
+            visitor::lineage(&session()?, request).await
+        }
+        Command::Search {
+            query,
             domain,
-            site_path,
-        } => rt.block_on(spore::handle_replicate(
-            &out,
-            uris,
-            refs,
-            &domain,
-            site_path.as_deref(),
-        )),
-
-        Commands::Hatch {
+            license,
+            bonds,
+            limit,
+            synapse,
+        } => {
+            let request = visitor::Search {
+                text: &query,
+                domain: domain.as_deref(),
+                license: license.as_deref(),
+                bonds: bonds
+                    .into_iter()
+                    .map(|(relation, uri)| Ok((relation, CmnUri::parse(&uri)?)))
+                    .collect::<Result<_>>()?,
+                limit,
+                synapse: synapse.selector.as_deref(),
+                synapse_token: secret(synapse.token)?,
+            };
+            visitor::search(&session()?, request).await
+        }
+        Command::Hatch {
             id,
-            version,
             name,
+            version,
             domain,
             synopsis,
             intent,
             mutations,
             license,
-            command,
-        } => match command {
-            Some(HatchCommands::Bond { command }) => match command {
-                HatchBondCommands::Set {
-                    uri,
-                    relation,
-                    id,
-                    reason,
-                    with_entries,
-                } => spore::handle_bond_set(&out, &uri, relation, id, reason, with_entries),
-                HatchBondCommands::Remove { uri, relation } => {
-                    spore::handle_bond_remove(&out, uri, relation)
-                }
-                HatchBondCommands::Clear => spore::handle_bond_clear(&out),
-                HatchBondCommands::Sync {
-                    relation,
-                    spec,
-                    domain,
-                    site_path,
-                    sites,
-                    check,
-                } => {
-                    spore::handle_bond_sync(&out, relation, &spec, domain, site_path, &sites, check)
-                }
-            },
-            Some(HatchCommands::Tree { command }) => match command {
-                HatchTreeCommands::Set {
-                    algorithm,
-                    exclude_names,
-                    follow_rules,
-                } => spore::handle_tree_set(&out, algorithm, exclude_names, follow_rules),
-                HatchTreeCommands::Show => spore::handle_tree_show(&out),
-            },
-            None => spore::handle_hatch(
-                &out,
-                spore::HatchArgs {
-                    id,
-                    version,
-                    name,
-                    domain,
-                    synopsis,
-                    intent,
-                    mutations,
-                    license,
-                },
-            ),
-        },
-
-        Commands::Release {
-            domain,
-            source,
-            site_path,
-            dist_git,
-            dist_ref,
-            archive,
-            dry_run,
-        } => spore::handle_release(
-            &out,
-            spore::ReleaseArgs {
-                domain: &domain,
-                source,
-                site_path: site_path.as_deref(),
-                dist_git,
-                dist_ref,
-                archive: &archive,
-                dry_run,
-            },
-        ),
-
-        Commands::Lineage {
-            uri,
-            direction,
-            synapse,
-            synapse_token_secret,
-            max_depth,
-        } => rt.block_on(visitor::handle_lineage(
-            &out,
-            &uri,
-            direction.map(|d| d.as_str()),
-            synapse.as_deref(),
-            synapse_token_secret.as_deref(),
-            max_depth,
-        )),
-
-        Commands::Search {
-            query,
-            synapse,
-            synapse_token_secret,
-            domain,
-            license,
-            bonds,
-            limit,
-        } => rt.block_on(visitor::handle_search(
-            &out,
-            &query,
-            synapse.as_deref(),
-            synapse_token_secret.as_deref(),
-            domain.as_deref(),
-            license.as_deref(),
-            bonds.as_deref(),
-            limit,
-        )),
-
-        Commands::Mycelium { action } => match action {
-            MyceliumAction::Root {
+            entry,
+            media_type,
+        } => {
+            let change = spore::Hatch {
+                id,
+                name,
+                version,
                 domain,
-                hub,
-                site_path,
+                synopsis,
+                intent,
+                mutations,
+                license,
+                entry,
+                media_type,
+            };
+            let default = config::HyphaConfig::load()?.defaults.domain;
+            value(spore::hatch(&current_dir()?, change, default.as_deref())?)
+        }
+        Command::HatchBondSet {
+            cmn_url,
+            relation,
+            id,
+            reason,
+            with,
+        } => {
+            let change = spore::BondChange {
+                uri: cmn_url,
+                relation,
+                id,
+                reason,
+                with,
+            };
+            value(spore::bond_set(&current_dir()?, change)?)
+        }
+        Command::HatchBondRemove { cmn_url, relation } => value(spore::bond_remove(
+            &current_dir()?,
+            cmn_url.as_deref(),
+            relation.as_ref(),
+        )?),
+        Command::HatchBondClear => value(spore::bond_clear(&current_dir()?)?),
+        Command::Release {
+            site,
+            source,
+            parent_cmn_url,
+            restricted,
+            replicable,
+            dist,
+            git_url,
+            git_ref,
+            expanded,
+            dry_run,
+        } => {
+            let delivery = spore::Delivery {
+                access: restricted.map(|restricted| match restricted {
+                    true => Access::Restricted,
+                    false => Access::Public,
+                }),
+                replicable,
+                dist: dist
+                    .iter()
+                    .map(|way| match way.as_str() {
+                        "tree" => SporeDist::Tree {},
+                        _ => SporeDist::Archive {},
+                    })
+                    .collect(),
+                git: git_url.map(|url| SporeDist::Git { url, git_ref }),
+            };
+            spore::release(spore::Release {
+                site: &select(&site)?,
+                source: match source {
+                    Some(source) => PathBuf::from(source),
+                    None => current_dir()?,
+                },
+                parent: parent_cmn_url.as_deref().map(CmnUri::parse).transpose()?,
+                delivery,
+                expanded,
+                dry_run,
+            })
+        }
+        Command::Replicate { site, cmn_urls } => {
+            let site = select(&site)?;
+            let uris = if cmn_urls.is_empty() {
+                spore::declared_bonds(&current_dir()?, &site)?
+            } else {
+                cmn_urls
+            };
+            spore::replicate(&session()?, &site, &uris).await
+        }
+        Command::MyceliumRoot {
+            domain,
+            site_path,
+            name,
+            synopsis,
+            bio,
+            endpoints_base_url,
+        } => mycelium::root(
+            &Site::new(Domain::parse(&domain)?, site_path.as_deref()),
+            mycelium::Description {
                 name,
                 synopsis,
                 bio,
-                endpoints_base,
-            } => mycelium::handle_init(
-                &out,
-                mycelium::InitArgs {
-                    domain: domain.as_deref(),
-                    hub: hub.as_deref(),
-                    site_path: site_path.as_deref(),
-                    name: name.as_deref(),
-                    synopsis: synopsis.as_deref(),
-                    bio: bio.as_deref(),
-                    endpoints_base: endpoints_base.as_deref(),
-                },
-            ),
-            MyceliumAction::Nutrient { command } => match command {
-                NutrientCommands::Add {
-                    domain,
-                    method_type,
-                    with_entries,
-                    site_path,
-                } => mycelium::handle_nutrient_add(
-                    &out,
-                    &domain,
-                    &method_type,
-                    with_entries,
-                    site_path.as_deref(),
-                ),
-                NutrientCommands::Remove {
-                    domain,
-                    method_type,
-                    site_path,
-                } => mycelium::handle_nutrient_remove(
-                    &out,
-                    &domain,
-                    &method_type,
-                    site_path.as_deref(),
-                ),
-                NutrientCommands::Clear { domain, site_path } => {
-                    mycelium::handle_nutrient_clear(&out, &domain, site_path.as_deref())
-                }
             },
-            MyceliumAction::Spore { command } => match command {
-                SporeCommands::Yank {
-                    id,
-                    domain,
-                    site_path,
-                    purge,
-                } => mycelium::handle_spore_yank(
-                    &out,
-                    domain.as_deref(),
-                    &id,
-                    site_path.as_deref(),
-                    purge,
-                ),
-                SporeCommands::Unyank {
-                    id,
-                    domain,
-                    site_path,
-                } => mycelium::handle_spore_unyank(
-                    &out,
-                    domain.as_deref(),
-                    &id,
-                    site_path.as_deref(),
-                ),
-            },
-            MyceliumAction::Status {
-                domain,
-                site_path,
-                id,
-            } => mycelium::handle_status(
-                &out,
-                domain.as_deref(),
-                site_path.as_deref(),
-                id.as_deref(),
-            ),
-            MyceliumAction::Pulse {
-                synapse,
-                synapse_token_secret,
-                file,
-            } => rt.block_on(mycelium::handle_pulse(
-                &out,
-                synapse.as_deref(),
-                synapse_token_secret.as_deref(),
+            endpoints_base_url.as_deref(),
+        ),
+        Command::MyceliumRootHub {
+            hub_domain,
+            site_path,
+        } => mycelium::hub_root(&hub_domain, site_path.as_deref()),
+        Command::MyceliumStatus { site, id } => {
+            let all = site.domain.is_none() && site.site_path.is_none() && id.is_none();
+            let site = if all { None } else { Some(select(&site)?) };
+            mycelium::status(site.as_ref(), id.as_deref())
+        }
+        Command::MyceliumServe { site, port } => mycelium::serve(out, &select(&site)?, port),
+        Command::MyceliumPulse { file, synapse } => {
+            mycelium::pulse(
+                &session()?,
                 &file,
-            )),
-            MyceliumAction::Serve {
-                domain,
-                site_path,
-                port,
-            } => mycelium::handle_serve(&out, domain.as_deref(), site_path.as_deref(), port),
-        },
+                synapse.selector.as_deref(),
+                secret(synapse.token)?,
+            )
+            .await
+        }
+        Command::MyceliumNutrientAdd { site, r#type, with } => {
+            mycelium::nutrient_add(&select(&site)?, &r#type, with)
+        }
+        Command::MyceliumNutrientRemove { site, r#type } => {
+            mycelium::nutrient_remove(&select(&site)?, &r#type)
+        }
+        Command::MyceliumNutrientClear { site } => mycelium::nutrient_clear(&select(&site)?),
+        Command::MyceliumSporeYank { site, spore, purge } => {
+            mycelium::yank(&select(&site)?, which(&spore), purge)
+        }
+        Command::MyceliumSporeUnyank { site, spore } => {
+            mycelium::unyank(&select(&site)?, which(&spore))
+        }
+        Command::SynapseDiscover {
+            strain_cmn_url,
+            synapse,
+        } => {
+            synapse::discover(
+                &session()?,
+                strain_cmn_url.as_deref(),
+                synapse.selector.as_deref(),
+                secret(synapse.token)?,
+            )
+            .await
+        }
+        Command::SynapseList => synapse::list(),
+        Command::SynapseHealth { synapse } => {
+            let token = secret(synapse.token)?;
+            synapse::health(&session()?, synapse.selector.as_deref(), token).await
+        }
+        Command::SynapseAdd { synapse_url } => synapse::add(&synapse_url),
+        Command::SynapseRemove { domain } => synapse::remove(&domain),
+        Command::SynapseUse { domain } => synapse::use_default(&domain),
+        Command::SynapseConfig { domain, token } => synapse::set_token(&domain, secret(token)?),
+        Command::CredentialList => Ok(trust::credential_list()),
+        Command::CredentialSet { domain, token } => {
+            trust::credential_set(&domain, read_secret(&token)?)
+        }
+        Command::CredentialRemove { domain } => trust::credential_remove(&domain),
+        Command::TrustList => trust::list(),
+        Command::TrustForget { domain } => trust::forget(&domain),
+        Command::CacheList => session()?.cache.list(),
+        Command::CacheClean { older_than_days } => {
+            let age = older_than_days.map(|days| Duration::from_secs(u64::from(days) * 86_400));
+            // Damaged trust state must not keep anyone from freeing space.
+            crate::cache::Cache::open(&config::HyphaConfig::load()?).clean(age)
+        }
+        Command::CachePath { cmn_url } => session()?.cache.path(&CmnUri::parse(&cmn_url)?),
+        Command::ConfigList => config::list(),
+        Command::ConfigSet { key, value } => config::set(&key, &value),
+        Command::ConfigUnset { key } => config::unset(&key),
+        Command::HatchBondSync { .. } | Command::Skill { .. } => Err(HyphaError::new(
+            ErrorCode::Internal,
+            "this command is handled elsewhere",
+        )),
+    }
+}
 
-        Commands::Synapse { action } => match action {
-            SynapseAction::Discover {
-                synapse,
-                synapse_token_secret,
-            } => rt.block_on(synapse::handle_discover(
-                &out,
-                synapse.as_deref(),
-                synapse_token_secret.as_deref(),
-            )),
-            SynapseAction::List => synapse::handle_list(&out),
-            SynapseAction::Health {
-                synapse,
-                synapse_token_secret,
-            } => rt.block_on(synapse::handle_info(
-                &out,
-                synapse.as_deref(),
-                synapse_token_secret.as_deref(),
-            )),
-            SynapseAction::Add { url } => synapse::handle_add(&out, &url),
-            SynapseAction::Remove { domain } => synapse::handle_remove(&out, &domain),
-            SynapseAction::Use { domain } => synapse::handle_use(&out, &domain),
-            SynapseAction::Config {
-                domain,
-                token_secret,
-            } => synapse::handle_config(&out, &domain, token_secret.as_deref()),
-        },
-
-        Commands::Cache { action } => match action {
-            CacheAction::List => cache::handle_list(&out),
-            CacheAction::Clean { all } => cache::handle_clean(&out, all),
-            CacheAction::Path { uri } => cache::handle_path(&out, &uri),
-        },
-
-        Commands::Config { action } => match action {
-            ConfigAction::List => config::handle_list(&out),
-            ConfigAction::Set { key, value } => config::handle_set(&out, &key, &value),
-        },
-
-        Commands::Skill { request, .. } => skill_admin::handle_skill(&request, emitter),
+fn which(spore: &SporeRef) -> mycelium::Which<'_> {
+    match spore {
+        SporeRef::Id(id) => mycelium::Which::Id(id),
+        SporeRef::Hash(hash) => mycelium::Which::Hash(hash),
     }
 }

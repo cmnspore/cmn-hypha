@@ -4,35 +4,28 @@
   "id": "cmn-hypha",
   "domain": "cmn.dev",
   "name": "CMN Hypha",
-  "version": "0.6.1",
-  "synopsis": "The reference CMN client CLI — release spores, query synapses, resolve bonds, and manage your local mycelium.",
+  "version": "0.7.0",
+  "synopsis": "The reference client for the Content Mycelial Network (CMN): find, review, and take spores, and publish your own from your own domain.",
   "intent": [
     "Provide the reference CMN client: release signed spores, query Synapse indexers for discovery, resolve bonds, verify content, and manage the local workflow",
     "Enable anyone to publish, discover, and take spores from the command line — the primary interface to the CMN network"
   ],
   "license": "MIT",
   "mutations": [
-    "Implement the final v1 protocol: bare signed cmn.json, tree_blake3_nfc, declared size, access, and replicable",
-    "Deliver content as archive or as tree with one file per content hash; fetch only missing or selected files; remove git and delta distributions",
-    "Verify the whole content before any file reaches a project, and confirm the keys of author and host for every document",
-    "Keep trust and verdicts in a separate state directory that clearing the cache never touches; a verdict follows the content to other hosts",
-    "Make release repeatable: unchanged content returns the published URI, and nothing is written to the source",
-    "Make grow take an explicit target; remove the search for a latest version",
-    "Establish a complete, signed site with mycelium root alone",
-    "Add credentials per domain, proxies for .onion and .i2p, config unset, trust list and forget, and absorb --clean",
-    "Replace KEY=VALUE arguments by pairs, take tokens only from variables, files, or a prompt, and close the set of error codes",
-    "Build on Windows again, which 0.6.0 did not"
+    "Generate ML-DSA-87 (FIPS 204) post-quantum signing keys by default while transparently loading existing Ed25519 keys",
+    "Add hypha mycelium rotate to upgrade existing domains from Ed25519 to ML-DSA-87 with verified history rotation proofs",
+    "Use algorithm-agnostic k- hub subdomains via cmn-substrate 0.7.0"
   ],
   "bonds": [
     {
       "relation": "depends_on",
-      "uri": "cmn://cmn.dev/b3.E386tVpmB5nXih2Vy53izTTcUgYzjyg5SRWhjVuyhQ2y",
+      "uri": "cmn://cmn.dev/b3.CGGjULGUnZcFAQCwrPkToS49vd5SLya5XsYZLqWuaoGn",
       "id": "cmn-spec",
       "reason": "Implements the CMN protocol specification — reference client CLI"
     },
     {
       "relation": "depends_on",
-      "uri": "cmn://agentfirstkit.com/b3.6yKysjHz4j4eM5kDDKHXZPBwvGYyMu84U6ARtY9bxmfm",
+      "uri": "cmn://agentfirstkit.com/b3.HHcMseMJQhmKwAsQpUnKFTFSXwnHmEKS5V6ofD6DiAkQ",
       "id": "agent-first-data",
       "reason": "All CLI output and protocol fields use Agent-First Data suffix conventions"
     }

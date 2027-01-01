@@ -67,6 +67,26 @@ pub fn root(site: &Site, description: Description, endpoints_base: Option<&str>)
     Ok(result)
 }
 
+/// Rotate the signing key of a site to a new ML-DSA-87 key, keeping a signed
+/// rotation proof from the retiring key in `cmn.json`.
+pub fn rotate(site: &Site) -> Result<Value> {
+    let identity = site.identity()?;
+    let rotation = site.locked(|| site.rotate(&identity, crate::time::now_epoch_ms()))?;
+    let mut result = json!({
+        "domain": site.domain,
+        "previous_key": rotation.previous_key,
+        "key": rotation.key,
+        "serial": rotation.serial,
+        "retired_at_epoch_ms": rotation.retired_at_epoch_ms,
+        "site_path": site.dir.root,
+        "warning": backup_warning(&site.dir),
+    });
+    if let Some(uri) = rotation.mycelium_uri {
+        result["mycelium_cmn_url"] = json!(uri);
+    }
+    Ok(result)
+}
+
 fn backup_warning(dir: &SiteDir) -> String {
     format!(
         "A new key pair was made. Back up {}: without it, nobody can publish for this domain.",

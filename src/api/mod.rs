@@ -105,7 +105,7 @@ impl Output {
 
     /// Emit a terminal event (`result`/`error`) and resolve the process exit
     /// code through [`agent_first_data::cli::CliEmitter::finish`]: `success_code` on
-    /// a clean write, `0` on broken pipe, and `4` on any other output failure.
+    /// a clean write, `0` on broken pipe, and `1` on any other output failure.
     fn finish(&self, event: agent_first_data::Event, success_code: u8) -> ExitCode {
         let (reply, result) = mpsc::sync_channel(1);
         if self
@@ -117,9 +117,9 @@ impl Output {
             })
             .is_err()
         {
-            return ExitCode::from(4);
+            return ExitCode::FAILURE;
         }
-        ExitCode::from(result.recv().unwrap_or(4))
+        ExitCode::from(result.recv().unwrap_or(1))
     }
 
     /// `{kind: "result", result: ..., trace: {duration_ms}}` → stdout.
@@ -131,7 +131,7 @@ impl Output {
     ///
     /// For machine-checkable "is there drift" style results (e.g. `hatch bond
     /// sync --check`) where the outcome is a normal, well-formed result (not an
-    /// error) but CI still needs a distinct non-zero exit to gate on.
+    /// error) but CI still needs a non-zero exit to gate on.
     pub fn ok_with_code<T: Serialize>(&self, result: T, code: u8) -> ExitCode {
         match serde_json::to_value(&result) {
             Ok(result_value) => self.finish(

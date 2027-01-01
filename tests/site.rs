@@ -124,7 +124,7 @@ fn hub_identity_hosts_only_tastes() {
     let user = network.user("user");
     let made = user.ok(&["mycelium", "root", "--hub", "hub.example"]);
     let domain = made["domain"].as_str().unwrap();
-    assert!(domain.starts_with("ed-") && domain.ends_with(".hub.example"));
+    assert!(domain.starts_with("k-") && domain.ends_with(".hub.example"));
     let cmn = read_json(&user.public(domain).join(".well-known/cmn.json"));
     let endpoints = cmn["core"]["endpoints"].as_array().unwrap();
     assert_eq!(endpoints.len(), 1);
@@ -133,6 +133,51 @@ fn hub_identity_hosts_only_tastes() {
     assert_eq!(config["config"]["defaults"]["taste"]["domain"], domain);
     let sites = user.ok(&["mycelium", "status"]);
     assert_eq!(sites["sites"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn rotate_upgrades_ed25519_site_to_mldsa87() {
+    use ed25519_dalek::SigningKey;
+    use ed25519_dalek::pkcs8::{EncodePrivateKey, spki::der::pem::LineEnding};
+    use substrate::{DEFAULT_MAX_SERIAL_JUMP, Domain, DomainStatePin, VerifiedDomain};
+
+    let network = Network::new();
+    let author = network.user("legacy");
+    let site_root = author.site(AUTHOR);
+    let keys_dir = site_root.join("keys");
+    std::fs::create_dir_all(&keys_dir).unwrap();
+    let secret = SigningKey::from_bytes(&[9u8; 32]);
+    let pem = secret.to_pkcs8_pem(LineEnding::LF).unwrap();
+    let key_path = keys_dir.join("private.pem");
+    std::fs::write(&key_path, pem.as_bytes()).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    let created = author.ok(&["mycelium", "root", AUTHOR]);
+    assert!(created["key"].as_str().unwrap().starts_with("ed25519."));
+    let domain = Domain::parse(AUTHOR).unwrap();
+    let before_raw = read_json(&author.public(AUTHOR).join(".well-known/cmn.json"));
+    let before = VerifiedDomain::verify(before_raw, &domain).unwrap();
+    let pin = DomainStatePin::of(&before).unwrap();
+
+    let rotated = author.ok(&["mycelium", "rotate", AUTHOR]);
+    assert!(
+        rotated["previous_key"]
+            .as_str()
+            .unwrap()
+            .starts_with("ed25519.")
+    );
+    assert!(rotated["key"].as_str().unwrap().starts_with("mldsa87."));
+    assert_eq!(rotated["serial"], 2);
+
+    let after_raw = read_json(&author.public(AUTHOR).join(".well-known/cmn.json"));
+    let after = VerifiedDomain::verify(after_raw, &domain).unwrap();
+    DomainStatePin::advance(Some(&pin), &after, DEFAULT_MAX_SERIAL_JUMP).unwrap();
+    assert!(after.key().as_str().starts_with("mldsa87."));
+    assert_eq!(after.core().history.len(), 1);
 }
 
 #[test]

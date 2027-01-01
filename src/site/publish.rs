@@ -1,7 +1,8 @@
 //! Changing what a site publishes: a new mycelium, then a `cmn.json` that names it.
 
 use substrate::{
-    CmnEntry, CmnUri, DomainCore, Endpoint, Hash, Mycelium, MyceliumCore, Signed, pretty_json,
+    CmnEntry, CmnUri, DEFAULT_MAX_SERIAL_JUMP, DomainCore, DomainStatePin, Endpoint, Hash, Key,
+    KeyHistoryEntry, Mycelium, MyceliumCore, Signed, VerifiedDomain, pretty_json,
 };
 
 use super::Site;
@@ -16,6 +17,16 @@ pub struct Publication {
     pub serial: u64,
     /// False if the change left everything as it was.
     pub changed: bool,
+}
+
+/// Result of rotating a site's signing key.
+#[derive(Debug, Clone)]
+pub struct Rotation {
+    pub previous_key: Key,
+    pub key: Key,
+    pub serial: u64,
+    pub retired_at_epoch_ms: u64,
+    pub mycelium_uri: Option<CmnUri>,
 }
 
 impl Site {
@@ -193,6 +204,75 @@ impl Site {
             mycelium_uri: uri,
             serial: next.serial,
             changed: true,
+        })
+    }
+
+    /// Rotate the site's signing key to a fresh ML-DSA-87 key, authorizing it with the
+    /// retiring key in `cmn.json`'s `history`. The caller holds the lock.
+    pub fn rotate(&self, old_identity: &Identity, now_epoch_ms: u64) -> Result<Rotation> {
+        let entry = self.require_entry()?;
+        let old_pin = DomainStatePin::of(&entry)?;
+        let previous = self.mycelium(&entry)?;
+        let (new_identity, private_pem, public_pem) = Identity::generate_mldsa87()?;
+        let effective_serial = entry.serial() + 1;
+        let retired = KeyHistoryEntry::retire(
+            &self.domain,
+            &old_identity.signer,
+            new_identity.key(),
+            effective_serial,
+            now_epoch_ms,
+        )?;
+
+        let mut next = entry.core().clone();
+        next.serial = effective_serial;
+        next.key = new_identity.key().clone();
+        next.history.push(retired);
+
+        let mut mycelium_uri = None;
+        let mut keep_hashes: Vec<Option<Hash>> = Vec::new();
+        if let Some(previous) = previous {
+            let previous_hash = previous.uri().hash().cloned();
+            let mut core = previous.core().clone();
+            core.key = new_identity.key().clone();
+            core.touch(now_epoch_ms);
+            let sealed =
+                Signed::<Mycelium>::seal(&core, &Default::default(), &new_identity.signer)?;
+            let hash = sealed.computed_hash()?;
+            write_file(
+                &self.dir.mycelium_path(&hash),
+                pretty_json(sealed.raw()).as_bytes(),
+                PUBLIC_FILE_MODE,
+            )?;
+            for endpoint in &mut next.endpoints {
+                if let Endpoint::Mycelium { hash: named, .. } = endpoint {
+                    *named = hash.clone();
+                }
+            }
+            mycelium_uri = Some(sealed.uri().clone());
+            keep_hashes.push(Some(hash));
+            keep_hashes.push(previous_hash);
+        }
+
+        let sealed_entry = Signed::<CmnEntry>::seal(&next, &new_identity.signer)?;
+        let verified = VerifiedDomain::verify(sealed_entry.raw().clone(), &self.domain)?;
+        DomainStatePin::advance(Some(&old_pin), &verified, DEFAULT_MAX_SERIAL_JUMP)?;
+
+        write_file(
+            &self.dir.cmn_json_path(),
+            pretty_json(sealed_entry.raw()).as_bytes(),
+            PUBLIC_FILE_MODE,
+        )?;
+        Identity::write_keys(&self.dir, &private_pem, &public_pem)?;
+        if !keep_hashes.is_empty() {
+            let refs: Vec<Option<&Hash>> = keep_hashes.iter().map(|h| h.as_ref()).collect();
+            self.prune_mycelia(&refs)?;
+        }
+        Ok(Rotation {
+            previous_key: old_identity.key().clone(),
+            key: new_identity.key().clone(),
+            serial: effective_serial,
+            retired_at_epoch_ms: now_epoch_ms,
+            mycelium_uri,
         })
     }
 

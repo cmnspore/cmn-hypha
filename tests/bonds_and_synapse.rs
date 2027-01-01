@@ -27,7 +27,8 @@ fn sync_finds_released_and_unreleased_neighbours() {
         { "id": "unreleased", "with": { "level": 2 } },
     ]);
     let checked = sync(&author, &project, &spec, &["--check"]);
-    assert_eq!(checked.exit_code, 7);
+    assert_eq!(checked.exit_code, 1);
+    assert_eq!(checked.last("result")["drift"], true);
     assert_eq!(checked.last("result")["written"], false);
     let synced = sync(&author, &project, &spec, &[]);
     assert_eq!(synced.exit_code, 0);

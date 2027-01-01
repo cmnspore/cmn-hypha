@@ -265,6 +265,7 @@ fn build_cli(invocation: &ResolvedInvocation) -> Read<Cli> {
             hub_domain: text(i, "hub")?,
             site_path: maybe(i, "site_path")?,
         },
+        "mycelium_rotate" => Command::MyceliumRotate { site: site(i)? },
         "mycelium_status" => Command::MyceliumStatus {
             site: site(i)?,
             id: maybe(i, "id")?,
@@ -468,7 +469,7 @@ mod tests {
         assert_eq!(help.model().schema, CLI_HELP_SCHEMA);
         assert_eq!(help.model().shapes.len(), 2);
         let docs = render_cli_reference(&cli);
-        assert!(docs.contains("closed `cli-spec-v2` registry"));
+        assert!(docs.contains("closed `cli-spec-v3` registry"));
         assert!(docs.contains("hypha mycelium serve"));
     }
 }

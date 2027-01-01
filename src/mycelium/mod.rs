@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use substrate::{Nutrient, parse_json};
 
 pub use inventory::{Which, status, unyank, yank};
-pub use root::{Description, hub_root, root};
+pub use root::{Description, hub_root, root, rotate};
 pub use serve::serve;
 
 use crate::error::{HyphaError, Result};

@@ -18,7 +18,7 @@ use crate::workdir::current_dir;
 use crate::{config, mycelium, skill_admin, spore, synapse, trust, visitor};
 
 /// `hatch bond sync --check` found a difference. Neither success nor a failure to check.
-const DRIFT_EXIT_CODE: u8 = 7;
+const DRIFT_EXIT_CODE: u8 = 1;
 
 fn emit_startup(out: &Output, cli: &Cli, log: &agent_first_data::cli::LogFilters) {
     if log.enabled("startup") {
@@ -375,6 +375,7 @@ async fn run(out: &Output, command: Command) -> Result<Value> {
             hub_domain,
             site_path,
         } => mycelium::hub_root(&hub_domain, site_path.as_deref()),
+        Command::MyceliumRotate { site } => mycelium::rotate(&select(&site)?),
         Command::MyceliumStatus { site, id } => {
             let all = site.domain.is_none() && site.site_path.is_none() && id.is_none();
             let site = if all { None } else { Some(select(&site)?) };

@@ -1,7 +1,7 @@
-//! Hypha's closed `cli-spec-v2` registry.
+//! Hypha's closed `cli-spec-v3` registry.
 //!
 //! This is the single source for argv parsing, typed values, legal argument
-//! combinations, output contracts, help-v3, and the generated CLI reference.
+//! combinations, output contracts, help-v4, and the generated CLI reference.
 
 use agent_first_data::cli::{
     ArgGroup, ArgSpec, BuiltCliSpec, CliSpec, CliSpecError, Combination, CommandSpec, OutputSpec,
@@ -487,7 +487,11 @@ fn author_commands() -> Vec<CommandSpec> {
             ],
             ArgGroup::new(["path"]).repeatable().keyed_by("site"),
         )
-        .opt(ArgSpec::flag("--check").about("Only compare; exit 7 if something differs"))
+        .opt(
+            ArgSpec::flag("--check").about(
+                "Only compare; exit 1 with `drift: true` in the result if something differs",
+            ),
+        )
         .done(),
         release(),
         Leaf::new(
@@ -582,6 +586,13 @@ fn site_commands() -> Vec<CommandSpec> {
         )
         .req(ArgSpec::option("--hub", "DOMAIN").about("Hub that hosts the identity"))
         .opt(site_path())),
+        Leaf::new(
+            ["mycelium", "rotate"],
+            "mycelium_rotate",
+            "Rotate the signing key of a site to a new ML-DSA-87 key",
+        )
+        .site()
+        .done(),
         Leaf::new(
             ["mycelium", "status"],
             "mycelium_status",

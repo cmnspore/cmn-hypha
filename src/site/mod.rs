@@ -9,7 +9,7 @@ use substrate::{
     parse_json,
 };
 
-pub use publish::Publication;
+pub use publish::{Publication, Rotation};
 
 use crate::config::HyphaConfig;
 use crate::error::{ErrorCode, HyphaError, Result};

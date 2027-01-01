@@ -159,6 +159,10 @@ pub enum Command {
         hub_domain: String,
         site_path: Option<String>,
     },
+    MyceliumRotate {
+        #[serde(flatten)]
+        site: SiteArgs,
+    },
     MyceliumStatus {
         #[serde(flatten)]
         site: SiteArgs,
